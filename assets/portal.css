@@ -1419,6 +1419,33 @@ html[data-performance-mode="on"] *,html[data-performance-mode="on"] *::before,ht
 .attendance-sheet-tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .attendance-sheet-tab[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);font-weight:800;border-color:var(--accent)}
 @media(max-width:700px){.attendance-workbook{margin:0 8px}.attendance-summary-table{--attendance-index-width:38px;--attendance-learner-width:174px}.attendance-summary-table th,.attendance-summary-table td{padding:8px}.attendance-summary-guidance{margin-right:12px;margin-left:12px}.attendance-formula-bar{align-items:flex-start;flex-direction:column;gap:6px}}
+.attendance-month-summary .data-card-header{padding-bottom:8px}
+.attendance-month-workbook{margin:0 14px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card);box-shadow:0 4px 16px color-mix(in srgb,var(--ink) 4%,transparent)}
+.attendance-month-workbook .attendance-formula-bar{justify-content:space-between;gap:14px;min-height:48px;padding:7px 10px}
+.attendance-month-summary-meta{display:flex;align-items:center;gap:18px;min-width:0}
+.attendance-month-summary-meta span{display:flex;align-items:baseline;gap:7px;min-width:0}
+.attendance-month-summary-meta b{color:var(--muted);font-size:.68rem;font-weight:800;letter-spacing:.035em;text-transform:uppercase}
+.attendance-month-summary-meta strong{color:var(--ink);font-size:.8rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+.attendance-month-summary-scroll{margin:0;overflow:auto;overscroll-behavior:contain}
+.attendance-month-summary-table{width:100%;min-width:610px;table-layout:fixed;border-collapse:separate;border-spacing:0;color:var(--ink)}
+.attendance-month-summary-table th,.attendance-month-summary-table td{padding:7px 10px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-size:.77rem}
+.attendance-month-summary-table th:first-child,.attendance-month-summary-table tbody th{width:58%;text-align:left}
+.attendance-month-summary-table thead tr:first-child th[colspan="3"]{width:42%}
+.attendance-month-summary-table thead tr:nth-child(2) th,.attendance-month-summary-table tbody td{width:14%;text-align:center;font-variant-numeric:tabular-nums}
+.attendance-month-summary-table thead th{position:sticky;z-index:2;background:var(--field);color:var(--muted);font-size:.68rem;font-weight:800;letter-spacing:.045em;text-transform:uppercase}
+.attendance-month-summary-table thead tr:first-child th{top:0;height:34px}
+.attendance-month-summary-table thead tr:first-child th:first-child{z-index:3}
+.attendance-month-summary-table thead tr:nth-child(2) th{top:34px;height:30px}
+.attendance-month-summary-table thead tr:first-child th[colspan="3"]{background:color-mix(in srgb,var(--accent) 12%,var(--field));color:var(--ink)}
+.attendance-month-summary-table thead tr:nth-child(2) th:last-child,.attendance-month-summary-table tbody td:last-child{background:color-mix(in srgb,var(--accent) 6%,var(--card));font-weight:750}
+.attendance-month-summary-table tbody th{font-weight:600}
+.attendance-month-summary-table tbody tr:nth-child(even){background:color-mix(in srgb,var(--field) 45%,var(--card))}
+.attendance-month-summary-table tbody tr:nth-child(even) td:last-child{background:color-mix(in srgb,var(--accent) 10%,var(--field))}
+.attendance-month-summary-table tbody tr.attendance-month-summary-group-start th,.attendance-month-summary-table tbody tr.attendance-month-summary-group-start td{border-top:2px solid color-mix(in srgb,var(--accent) 26%,var(--line))}
+.attendance-month-summary-table th:last-child,.attendance-month-summary-table td:last-child{border-right:0}
+.attendance-month-summary-table tbody tr:last-child th,.attendance-month-summary-table tbody tr:last-child td{border-bottom:0}
+.attendance-month-summary-note{margin:9px 14px 13px;color:var(--muted);font-size:.72rem;line-height:1.45}
+@media(max-width:700px){.attendance-month-workbook{margin:0 8px}.attendance-month-workbook .attendance-formula-bar{align-items:flex-start;flex-direction:column;gap:7px}.attendance-month-summary-meta{width:100%;justify-content:space-between;gap:8px}.attendance-month-summary-meta span{align-items:flex-start;flex-direction:column;gap:2px}.attendance-month-summary-scroll{margin:0}.attendance-month-summary-table th,.attendance-month-summary-table td{padding:7px 8px}}
 .attendance-month-total{background:var(--card);font-weight:700}
 .attendance-month-total td:first-child{font-weight:700}
 .attendance-daily-totals{background:var(--field);font-weight:700}

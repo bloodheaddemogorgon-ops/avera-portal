@@ -9761,6 +9761,10 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         }
       }
       const studentsById = new Map(students.map((student) => [student.id, student]));
+      const statusEvents = monthlyAttendanceStatusEvents(workbook, session, studentsById.keys());
+      for (const student of students) {
+        student.statusEvents = statusEvents.get(student.id) || [];
+      }
       const sheet = workbook.getWorksheet("Attendance Records");
       if (sheet) {
         const { columns } = getAttendanceSheet(workbook);
@@ -9783,7 +9787,6 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       const notesSheet = workbook.getWorksheet("Attendance Monthly Notes");
       if (notesSheet) {
         const { columns } = getAttendanceNotesSheet(workbook);
-        const statusEvents = monthlyAttendanceStatusEvents(workbook, session, studentsById.keys());
         for (let rowNumber = 2; rowNumber <= notesSheet.rowCount; rowNumber += 1) {
           const row = notesSheet.getRow(rowNumber);
           if (

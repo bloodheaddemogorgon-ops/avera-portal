@@ -6,6 +6,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const { createPortalFrontendServer } = require("../portal-frontend");
 const { createServer } = require("../server");
 
@@ -21,6 +22,60 @@ async function close(server) {
   server.closeAllConnections?.();
   await new Promise((resolve) => server.close(resolve));
 }
+
+test("monthly attendance summary respects transfer dates, no-class days and absences", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const calculation = script.match(/function calculateMonthlyAttendanceStats\(result,schoolYear\)\{[\s\S]*?\n  \}/);
+  assert.ok(calculation, "monthly attendance summary calculation exists");
+  const calculate = vm.runInNewContext(`${calculation[0]}; calculateMonthlyAttendanceStats`);
+  const monthData = {
+    month: "2025-09",
+    noClassDates: ["2025-09-09"],
+    dates: [
+      "2025-09-01", "2025-09-02", "2025-09-03", "2025-09-04", "2025-09-05",
+      "2025-09-08", "2025-09-09", "2025-09-10", "2025-09-11", "2025-09-12",
+    ],
+    students: [
+      {
+        gender: "Male",
+        attendance: ["Absent", "AbsentX", "Absent", "Absent", "Absent", "Present", "Present", "Tardy", "Present", "Present"],
+        remarks: "NLS",
+        statusDate: "2025-09-11",
+        statusEvents: [{ status: "NLS", date: "2025-09-11" }],
+      },
+      {
+        gender: "Female",
+        attendance: ["Present", "Present", "Present", "Present", "Present", "Present", "Present", "Present", "Present", "Present"],
+        remarks: "Transferred In",
+        statusDate: "2025-09-08",
+        statusEvents: [{ status: "Transferred In", date: "2025-09-08" }],
+      },
+    ],
+  };
+  const schoolYear = { startDate: "2025-09-01", endDate: "2026-06-30" };
+  const result = calculate(monthData, schoolYear);
+  assert.equal(result.days, 9);
+  assert.equal(result.totals.Male.cutoff, 1);
+  assert.equal(result.totals.Female.cutoff, 0);
+  assert.equal(result.totals.Female.late, 1);
+  assert.equal(result.totals.Male.registered, 0);
+  assert.equal(result.totals.Female.registered, 1);
+  assert.equal(result.totals.Total.registered, 1);
+  assert.equal(result.totals.Male.absentFive, 1);
+  assert.equal(result.totals.Male.nls, 1);
+  assert.equal(result.totals.Female.transferredIn, 1);
+  assert.equal(result.totals.Male.present, 4);
+  assert.equal(result.totals.Female.present, 4);
+  assert.equal(result.totals.Female.possible, 4);
+
+  monthData.students[1].remarks = "Transferred Out";
+  monthData.students[1].statusDate = "2025-09-08";
+  const editedResult = calculate(monthData, schoolYear);
+  assert.equal(editedResult.totals.Female.late, 0);
+  assert.equal(editedResult.totals.Female.transferredIn, 0);
+  assert.equal(editedResult.totals.Female.transferredOut, 1);
+  assert.equal(editedResult.totals.Female.registered, 0);
+});
 
 test("portal records are saved locally even when online storage settings are requested", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "portal-local-only-"));

@@ -1,5 +1,17 @@
 # GraceDesk Changelog
 
+## v1.0.70
+
+### Highlights
+- Added a workbook-style monthly attendance summary with gender totals, class days, enrollment, attendance, absence streaks, and transfer counts.
+- Updated Next.js to 16.4.6 to address the build-blocking security advisory.
+
+### Bug fixes and stability improvements
+- Updated monthly attendance totals immediately when learner status changes.
+- Cleared the prior month's summary while loading a different month.
+
+---
+
 ## v1.0.69
 
 ### Highlights

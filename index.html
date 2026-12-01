@@ -556,6 +556,28 @@
                   <button class="btn" id="saveAttendance" type="button" disabled>Save Attendance</button>
                 </div>
               </div>
+              <section class="data-card attendance-month-summary" aria-labelledby="attendanceMonthSummaryTitle">
+                <div class="data-card-header"><h2 id="attendanceMonthSummaryTitle">Monthly Attendance Summary</h2></div>
+                <div class="attendance-month-workbook">
+                  <div class="attendance-formula-bar">
+                    <span class="attendance-formula-name">Monthly Summary</span>
+                    <div class="attendance-month-summary-meta">
+                      <span><b>Month</b><strong id="attendanceMonthSummaryPeriod">—</strong></span>
+                      <span><b>No. of days of classes</b><strong id="attendanceMonthSummaryDays">—</strong></span>
+                    </div>
+                  </div>
+                  <div class="table-wrap attendance-month-summary-scroll" role="region" aria-label="Monthly attendance statistics" tabindex="0">
+                    <table class="student-table attendance-month-summary-table">
+                      <thead>
+                        <tr class="attendance-month-summary-head-group"><th scope="col" rowspan="2">Attendance measure</th><th scope="colgroup" colspan="3">Summary for the month</th></tr>
+                        <tr class="attendance-month-summary-head-columns"><th scope="col">M</th><th scope="col">F</th><th scope="col">Total</th></tr>
+                      </thead>
+                      <tbody id="attendanceMonthSummaryRows"></tbody>
+                    </table>
+                  </div>
+                </div>
+                <p class="attendance-month-summary-note">Attendance rates use eligible class days for each learner. Learners without a dated “Transferred In” status are treated as enrolled by the school-year cut-off because individual admission dates are not stored.</p>
+              </section>
               <p class="notice" id="attendanceNotice" role="status" aria-live="polite"></p>
             </div>
             <div id="attendanceSummaryPanel" role="tabpanel" aria-labelledby="attendanceSummaryTab" hidden>
@@ -1644,10 +1666,11 @@
                   <p>Developer changes included in this version of GraceDesk.</p>
                 </div>
                 <div class="settings-card-body">
-                  <p class="developer-update-meta">Version 1.0.69</p>
+                  <p class="developer-update-meta">Version 1.0.70</p>
                   <ul class="developer-update-list">
-                    <li>Replaced GraceDesk app icons with the refreshed G mark across web and Windows.</li>
-                    <li>Centered the logo and added soft rounded edges for compact displays.</li>
+                    <li>Added a workbook-style monthly attendance summary with enrollment, attendance, and transfer statistics.</li>
+                    <li>Updated summary figures immediately when attendance or monthly learner status changes.</li>
+                    <li>Updated Next.js to 16.4.6 to address a security advisory.</li>
                   </ul>
                 </div>
               </section>

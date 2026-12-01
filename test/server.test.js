@@ -1807,8 +1807,9 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Replaced GraceDesk app icons with the refreshed G mark across web and Windows.",
-      "Centered the logo and added soft rounded edges for compact displays.",
+      "Added a workbook-style monthly attendance summary with enrollment, attendance, and transfer statistics.",
+      "Updated summary figures immediately when attendance or monthly learner status changes.",
+      "Updated Next.js to 16.4.6 to address a security advisory.",
     ],
   );
 });
@@ -8445,6 +8446,10 @@ test("registrations persist in the workbook and can sign in after a restart", as
   const monthWithStatusesData = await monthWithStatuses.json();
   const transferInStudentId = [...monthlyStatusByStudent].find(([, status]) => status === "Transferred In")[0];
   const transferInStudent = monthWithStatusesData.students.find((student) => student.id === transferInStudentId);
+  assert.ok(
+    transferInStudent.statusEvents.some((event) => event.status === "Transferred In" && event.date === `${attendanceMonth}-15`),
+    "monthly attendance includes dated status history for summary calculations",
+  );
   assert.deepEqual(
     transferInStudent.lockedDates,
     monthWithStatusesData.dates.filter((date) => date < `${attendanceMonth}-15`),

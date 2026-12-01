@@ -1,6 +1,6 @@
 {
   "name": "grade5-class-portal",
-  "version": "1.0.69",
+  "version": "1.0.70",
   "private": true,
   "description": "Grade 5 Class Portal desktop application",
   "main": "desktop/main.js",
@@ -37,7 +37,7 @@
     "jspdf": "^4.2.1",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.0",
-    "next": "^16.4.3",
+    "next": "^16.4.6",
     "pdfjs-dist": "5.4.394",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

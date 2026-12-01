@@ -1960,6 +1960,7 @@
       groups.forEach(function(group){refreshSummaryRow(group.name,group.students)});
       refreshSummaryRow("COMBINED",rosterStudents);
       paintAttendanceSelects();
+      renderMonthlyAttendanceSummary(result);
     }
 
     groups.forEach(function(group){
@@ -2129,6 +2130,7 @@
       appendSummaryRow($("attendanceRows"),group.name,group.students,"attendance-month-total");
     });
     appendSummaryRow($("attendanceTotals"),"COMBINED",rosterStudents,"attendance-daily-totals");
+    renderMonthlyAttendanceSummary(result);
     paintAttendanceSelects();
     filterAttendanceRows();
     window.requestAnimationFrame(positionAttendanceHeader);
@@ -2245,6 +2247,170 @@
     }).length;
   }
 
+  function calculateMonthlyAttendanceStats(result,schoolYear){
+    var month=result.month;
+    var noClassDates=new Set(Array.isArray(result.noClassDates)?result.noClassDates:[]);
+    var dates=Array.isArray(result.dates)?result.dates:[];
+    var classDates=dates.filter(function(date){
+      var weekday=new Date(date+"T00:00:00").getDay();
+      return date<=schoolYear.endDate&&weekday!==0&&weekday!==6&&!noClassDates.has(date);
+    });
+    var firstFriday=schoolYear.startDate;
+    while(new Date(firstFriday+"T00:00:00").getDay()!==5){
+      var nextDay=new Date(firstFriday+"T00:00:00");
+      nextDay.setDate(nextDay.getDate()+1);
+      firstFriday=nextDay.getFullYear()+"-"+String(nextDay.getMonth()+1).padStart(2,"0")+"-"+String(nextDay.getDate()).padStart(2,"0");
+    }
+    function eventsFor(student){
+      var events=(Array.isArray(student.statusEvents)?student.statusEvents:[]).filter(function(event){
+        return event.date.slice(0,7)!==month;
+      });
+      if(["NLS","Transferred Out","Transferred In"].includes(student.remarks)
+        &&typeof student.statusDate==="string"
+        &&student.statusDate.slice(0,7)===month){
+        events.push({status:student.remarks,date:student.statusDate});
+      }
+      events.sort(function(left,right){return left.date.localeCompare(right.date)});
+      return events;
+    }
+    function isActiveOn(student,date){
+      var events=eventsFor(student);
+      var active=true;
+      if(events.length&&events[0].status==="Transferred In"&&events[0].date>date)active=false;
+      for(var index=0;index<events.length;index++){
+        var event=events[index];
+        var effectiveDate=event.date;
+        if(event.status!=="Transferred In"){
+          var nextMonth=new Date(Date.UTC(Number(event.date.slice(0,4)),Number(event.date.slice(5,7)),1));
+          effectiveDate=nextMonth.toISOString().slice(0,10);
+        }
+        if(effectiveDate>date)break;
+        active=event.status==="Transferred In";
+      }
+      return active;
+    }
+    function isRegisteredOn(student,date){
+      var active=true;
+      var events=eventsFor(student);
+      if(events.length&&events[0].status==="Transferred In"&&events[0].date>date)active=false;
+      for(var index=0;index<events.length;index++){
+        var event=events[index];
+        if(event.date>date)break;
+        active=event.status==="Transferred In";
+      }
+      return active;
+    }
+    var monthEndDate=new Date(Number(month.slice(0,4)),Number(month.slice(5,7)),0);
+    var monthEnd=month+"-"+String(monthEndDate.getDate()).padStart(2,"0");
+    if(monthEnd>schoolYear.endDate)monthEnd=schoolYear.endDate;
+    var totals={
+      Male:{cutoff:0,late:0,registered:0,present:0,possible:0,absentFive:0,nls:0,transferredOut:0,transferredIn:0},
+      Female:{cutoff:0,late:0,registered:0,present:0,possible:0,absentFive:0,nls:0,transferredOut:0,transferredIn:0},
+      Total:{cutoff:0,late:0,registered:0,present:0,possible:0,absentFive:0,nls:0,transferredOut:0,transferredIn:0}
+    };
+    result.students.forEach(function(student){
+      var gender=String(student.gender||"").toLowerCase()==="male"?"Male"
+        :String(student.gender||"").toLowerCase()==="female"?"Female":"";
+      var groups=gender?[totals[gender],totals.Total]:[totals.Total];
+      var events=eventsFor(student);
+      if(isRegisteredOn(student,firstFriday))groups.forEach(function(group){group.cutoff+=1});
+      if(isRegisteredOn(student,monthEnd))groups.forEach(function(group){group.registered+=1});
+      var seenStatuses=new Set();
+      var countedLateEnrollment=false;
+      events.forEach(function(event){
+        if(event.date.slice(0,7)!==month||event.date>monthEnd)return;
+        if(event.status==="Transferred In"){
+          if(!seenStatuses.has(event.status)){
+            groups.forEach(function(group){group.transferredIn+=1});
+            seenStatuses.add(event.status);
+          }
+          if(event.date>firstFriday&&!countedLateEnrollment){
+            groups.forEach(function(group){group.late+=1});
+            countedLateEnrollment=true;
+          }
+          return;
+        }
+        if(seenStatuses.has(event.status))return;
+        seenStatuses.add(event.status);
+        if(event.status==="NLS")groups.forEach(function(group){group.nls+=1});
+        else if(event.status==="Transferred Out")groups.forEach(function(group){group.transferredOut+=1});
+      });
+      var absentStreak=0;
+      var hadFiveConsecutiveAbsences=false;
+      dates.forEach(function(date,index){
+        var weekday=new Date(date+"T00:00:00").getDay();
+        if(date>schoolYear.endDate||weekday===0||weekday===6||noClassDates.has(date))return;
+        if(!isActiveOn(student,date)){
+          absentStreak=0;
+          return;
+        }
+        var status=student.attendance[index]||"";
+        groups.forEach(function(group){
+          group.possible+=1;
+          if(status==="Present"||status==="Tardy")group.present+=1;
+        });
+        if(status==="Absent"||status==="AbsentX"){
+          absentStreak+=1;
+          if(absentStreak>=5)hadFiveConsecutiveAbsences=true;
+        }else absentStreak=0;
+      });
+      if(hadFiveConsecutiveAbsences)groups.forEach(function(group){group.absentFive+=1});
+    });
+    return{days:classDates.length,totals:totals};
+  }
+
+  function renderMonthlyAttendanceSummary(result){
+    var range=attendanceSchoolYearRange();
+    var container=$("attendanceMonthSummaryRows");
+    if(!range||!result||!Array.isArray(result.students)){
+      container.replaceChildren();
+      $("attendanceMonthSummaryDays").textContent="—";
+      $("attendanceMonthSummaryPeriod").textContent="—";
+      return;
+    }
+    var stats=calculateMonthlyAttendanceStats(result,range);
+    var monthDate=new Date(result.month+"-01T00:00:00");
+    $("attendanceMonthSummaryPeriod").textContent=monthDate.toLocaleDateString(undefined,{month:"long",year:"numeric"});
+    $("attendanceMonthSummaryDays").textContent=String(stats.days);
+    var rows=[
+      {label:"Enrolment as of the first Friday of the school year",key:"cutoff",groupStart:true},
+      {label:"Late enrolment during the month",key:"late"},
+      {label:"Registered learners as of the end of the month",key:"registered"},
+      {label:"Percentage of enrolment at month-end",key:"enrolmentPercent"},
+      {label:"Average daily attendance",key:"averageDaily",groupStart:true},
+      {label:"Attendance percentage for the month",key:"attendancePercent"},
+      {label:"Learners with 5 consecutive days of absence",key:"absentFive"},
+      {label:"NLS",key:"nls",groupStart:true},
+      {label:"Transferred out",key:"transferredOut"},
+      {label:"Transferred in",key:"transferredIn"}
+    ];
+    var body=document.createDocumentFragment();
+    rows.forEach(function(summaryRow){
+      var row=document.createElement("tr");
+      if(summaryRow.groupStart)row.className="attendance-month-summary-group-start";
+      var label=document.createElement("th");
+      label.scope="row";
+      label.textContent=summaryRow.label;
+      row.appendChild(label);
+      ["Male","Female","Total"].forEach(function(gender){
+        var figures=stats.totals[gender];
+        var value=figures[summaryRow.key];
+        if(summaryRow.key==="enrolmentPercent"){
+          value=figures.cutoff?Math.round(figures.registered/figures.cutoff*100)+"%":"—";
+        }else if(summaryRow.key==="averageDaily"){
+          value=stats.days?(figures.present/stats.days).toFixed(2).replace(/\.?0+$/,""):"—";
+        }else if(summaryRow.key==="attendancePercent"){
+          value=figures.possible?Math.round(figures.present/figures.possible*100)+"%":"—";
+        }
+        var cell=document.createElement("td");
+        cell.textContent=String(value);
+        row.appendChild(cell);
+      });
+      body.appendChild(row);
+    });
+    container.replaceChildren(body);
+  }
+
   function selectedAttendanceMonth(){
     return $("attendanceYear").value+"-"+String($("attendanceMonth").value).padStart(2,"0");
   }
@@ -2294,6 +2460,7 @@
     $("attendanceRows").replaceChildren();
     $("attendanceHead").replaceChildren();
     $("attendanceTotals").replaceChildren();
+    renderMonthlyAttendanceSummary(null);
     $("saveAttendance").disabled=true;
     $("clearAttendanceMonth").disabled=true;
     var schoolYear=attendanceSchoolYearRange();
