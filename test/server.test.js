@@ -3112,6 +3112,7 @@ test("teacher profile marks the assigned advisory grade and section as read-only
   assert.match(portalPage, /id="teacherProfileBasicPanel" role="tabpanel"[\s\S]*?id="teacherProfileName"/);
   assert.match(portalPage, /id="teacherProfileSchoolPanel" role="tabpanel"[\s\S]*?id="teacherProfileSchoolName"/);
   assert.match(portalPage, /<div class="teacher-profile-tab-panel" id="teacherProfileClassProgramPanel" role="tabpanel" aria-labelledby="teacherProfileClassProgramTab" tabindex="0">/);
+  assert.match(portalPage, /<div class="class-program-toolbar-actions" role="group" aria-label="Class Program actions">/);
   assert.match(portalPage, /<table class="class-program-table" aria-label="Class program">[\s\S]*<tbody>[\s\S]*<\/tbody>[\s\S]*<\/table>/);
   assert.match(portalPage, /No\. of Minut es/);
   assert.match(portalPage, /id="classProgramStart0"[^>]*type="time"[^>]*value="07:30"/);
@@ -3120,6 +3121,9 @@ test("teacher profile marks the assigned advisory grade and section as read-only
   assert.match(portalPage, /id="classProgramEnd6"[^>]*type="time"[^>]*value="13:00"/);
   assert.match(portalPage, /id="classProgramEndDisplay1"[^>]*disabled/);
   assert.match(portalPage, /id="classProgramEnd1"[^>]*disabled/);
+  assert.match(portalPage, /id="classProgramEditableTimes"[^>]*><strong>Editable times:<\/strong> Click the highlighted Start or End in Period 1\. Other period times are calculated from their minutes\./);
+  assert.match(portalPage, /id="classProgramStartDisplay0" class="class-program-time-display" type="button"[^>]*aria-describedby="classProgramEditableTimes"/);
+  assert.match(portalPage, /id="classProgramEndDisplay0" class="class-program-time-display" type="button"[^>]*aria-describedby="classProgramEditableTimes"/);
   assert.match(portalPage, /id="classProgramEndDisplay0" class="class-program-time-display" type="button"[^>]*>07:45 AM<\/button>/);
   assert.match(portalPage, /id="classProgramMinutes0" class="class-program-minutes" type="number" value="15"[^>]*required/);
   assert.equal((portalPage.match(/class="class-program-subject-cell"/g) || []).length, 43);
@@ -3152,7 +3156,10 @@ test("teacher profile marks the assigned advisory grade and section as read-only
   assert.match(portalPage, /<td colspan="5" class="class-program-subject-cell" data-subject="LUNCH BREAK">LUNCH BREAK<\/td>/);
   assert.match(portalStyles, /#teacherProfileForm\{[^}]*background:var\(--gd-surface\)[^}]*color:var\(--gd-text\)/);
   assert.match(portalStyles, /\.class-program-table th\{background:var\(--gd-surface-3\)/);
+  assert.match(portalStyles, /\.class-program-toolbar\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(220px,260px\)/);
   assert.match(portalStyles, /\.class-program-time-display,.time-input input\{[^}]*text-align:center/);
+  assert.match(portalStyles, /\.class-program-edit-hint\{[^}]*border-left:4px solid var\(--gd-primary\)/);
+  assert.match(portalStyles, /\.class-program-time-display:not\(:disabled\)\{[^}]*cursor:pointer/);
   assert.match(portalStyles, /\.class-program-subject\{[^}]*appearance:auto/);
   assert.match(portalStyles, /\.time-input input\[type="time"\]::-webkit-calendar-picker-indicator\{display:none\}/);
   assert.match(portalPage, /id="teacherPasswordForm" hidden/);
@@ -4306,10 +4313,10 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.match(portalPage, /id="attendanceSavedDays"/);
   assert.match(portalPage, /id="clearAttendanceMonth"[^>]*>Clear Month Attendance/);
   assert.match(portalPage, /api\("\/api\/attendance\/month\?month="\+encodeURIComponent\(month\),\{method:"DELETE"\}\)/);
-  assert.match(portalPage, /result\.statuses\.filter\(function\(status\)\{return \["Present","Absent","Tardy","Excused"\]\.includes\(status\)\}\)\.forEach\(function\(status\)[\s\S]*?select\.add\(new Option\(code,status\)\)/);
-  assert.match(portalPage, /Blank: Present; CC or X: Absent; T: Tardy; E: Excused/);
-  assert.match(portalPage, /status==="Absent"\?"CC":status==="Tardy"\?"T"/);
-  assert.doesNotMatch(portalPage, /status==="Half-day"/);
+  assert.match(portalPage, /status:"HalfDayPresent",code:"H"/);
+  assert.match(portalPage, /result\.statuses\.includes\(option\.status\)\)select\.add\(new Option\(option\.code,option\.status\)\)/);
+  assert.match(portalPage, /CC: Cutting Class \(absent\); H: Half Day Present \(0\.5\); T: Tardy \(present\); E: Excused \(present\); X: Absent/);
+  assert.match(portalPage, /function attendancePresentCredit\(status\)/);
   assert.doesNotMatch(portalPage, /id="authAccountType"/);
   assert.match(portalPage, /var accountType=entryType==="parents"\?"parent":"teacher"/);
   assert.match(portalPage, /id="parentClassCodeWrap" hidden/);
@@ -4814,11 +4821,11 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.match(portalPage, /top\.colSpan=2/);
   assert.match(portalPage, /api\("\/api\/attendance\/summary"\)/);
   assert.doesNotMatch(portalPage, /attendance-quick-check|attendanceQuickDate|attendanceReasonStudent|attendanceReasonEntry|attendanceMarkAllPresent|attendanceQuickProgress/);
-  assert.match(portalPage, /class="attendance-guidance" aria-label="Attendance recording guidance"[\s\S]*?Daily attendance marks[\s\S]*?Blank means Present[\s\S]*?CC\/X for Absent/);
+  assert.match(portalPage, /class="attendance-guidance" aria-label="Attendance recording guidance"[\s\S]*?Daily attendance marks[\s\S]*?- means Present; H means Half Day Present \(0\.5\); T and E count as Present; CC is Cutting Class; X is Absent/);
   assert.doesNotMatch(portalPage, /Use Quick check to select a school day/);
-  assert.match(portalPage, /select\.add\(new Option\("X","AbsentX"\)\)/);
+  assert.match(portalPage, /status:"AbsentX",code:"X"/);
   assert.match(portalPage, /var selectedStatus=select\.value/);
-  assert.match(portalPage, /var selectedTotalStatus=selectedStatus==="AbsentX"\?"Absent":selectedStatus/);
+  assert.match(portalPage, /var updatedStudentTotals=totalsFor\(\[studentRecord\]\)/);
   assert.match(portalPage, /attendance-reason-input/);
   assert.match(portalPage, /noClassMark\.textContent=noClassDisplayLabel\(result,date\)/);
   assert.match(portalPage, /\.attendance-table td\.attendance-no-class-cell\{background:#e6e6e6/);
@@ -7731,7 +7738,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
     );
     assert.equal(attendanceMonthResponse.status, 200, `attendance for ${month} is available to the page`);
     const attendanceMonthResult = await attendanceMonthResponse.json();
-    assert.deepEqual(attendanceMonthResult.statuses, ["Present", "Absent", "Tardy", "Excused"]);
+    assert.deepEqual(attendanceMonthResult.statuses, ["Present", "Absent", "AbsentX", "Tardy", "Excused", "HalfDayPresent"]);
     sf9WebClassDays.set(month, countClassDays(attendanceMonthResult));
   }
   const sf9StoredAttendance = readPortalDatabaseWorkbook(databasePath);
@@ -8490,6 +8497,33 @@ test("registrations persist in the workbook and can sign in after a restart", as
   });
   assert.equal(juneAttendanceResponse.status, 200);
   const juneAttendance = await juneAttendanceResponse.json();
+  const openingBlockDate = "2026-06-08";
+  const instructionalBlockDate = "2026-06-15";
+  const openingBlockDateIndex = juneAttendance.dates.indexOf(openingBlockDate);
+  assert.ok(juneAttendance.nonInstructionalDates.includes(openingBlockDate));
+  assert.ok(!juneAttendance.nonInstructionalDates.includes(instructionalBlockDate));
+  assert.ok(juneAttendance.students.every((student) => student.lockedDates.includes(openingBlockDate)));
+  assert.ok(juneAttendance.students.every((student) => student.attendance[openingBlockDateIndex] === ""));
+  const openingBlockMonthSave = await fetch(`${baseUrl}/api/attendance/month`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: teacherCookie },
+    body: JSON.stringify({
+      month: "2026-06",
+      noClassDates: juneAttendance.noClassDates,
+      records: juneAttendance.students.map((student, studentIndex) => ({
+        studentId: student.id,
+        attendance: student.attendance.map((status, index) =>
+          studentIndex === 0 && index === openingBlockDateIndex ? "Present" : status),
+      })),
+    }),
+  });
+  assert.equal(openingBlockMonthSave.status, 400);
+  assert.match((await openingBlockMonthSave.json()).error, /outside the Instructional Block.*Attendance is locked/);
+  const openingBlockDailyGet = await fetch(`${baseUrl}/api/attendance?date=${openingBlockDate}`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(openingBlockDailyGet.status, 400);
+  assert.match((await openingBlockDailyGet.json()).error, /outside the Instructional Block.*Attendance is locked/);
   const independenceDay = "2026-06-12";
   assert.ok(juneAttendance.noClassDates.includes(independenceDay));
   assert.equal(juneAttendance.noClassReasons[independenceDay], "Independence Day");
@@ -8644,6 +8678,8 @@ test("registrations persist in the workbook and can sign in after a restart", as
   }));
   monthlyRecords[0].attendance[0] = "Present";
   monthlyRecords[0].attendance[1] = "AbsentX";
+  monthlyRecords[0].attendance[2] = "HalfDayPresent";
+  monthlyRecords[0].attendance[3] = "Excused";
   monthlyRecords[0].attendance[attendanceDates.length - 1] = "Absent";
   monthlyRecords[0].reasons[attendanceDates.length - 1] = "Medical appointment";
   monthlyRecords[0].remarks = "Transfer information";
@@ -8685,11 +8721,16 @@ test("registrations persist in the workbook and can sign in after a restart", as
     2,
     "X and CC are both counted as absent",
   );
+  assert.equal(
+    savedMarksSummary.students.find(({ id }) => id === addedStudent.student.id).months[attendanceMonth].present,
+    2.5,
+    "tardy and excused count as present and half-day present counts as 0.5",
+  );
   const sf2WorkbookBuffer = await createSF2Upload(attendanceMonth, [
     {
       name: addedStudent.student.name,
       gender: addedStudent.student.gender,
-      marks: { 1: "x", 2: "CC" },
+      marks: { 1: "x", 2: "CC", 3: "H" },
       remarks: "Medical appointment",
     },
     {
@@ -8720,7 +8761,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
     { headers: { Cookie: teacherCookie } },
   );
   const importedSF2Month = await importedSF2MonthResponse.json();
-  assert.deepEqual(importedSF2Month.students[0].attendance.slice(0, 3), ["AbsentX", "Absent", "Present"]);
+  assert.deepEqual(importedSF2Month.students[0].attendance.slice(0, 3), ["AbsentX", "Absent", "HalfDayPresent"]);
   assert.equal(importedSF2Month.students[0].reasons[0], "Medical appointment");
   assert.equal(importedSF2Month.students[0].remarks, "Medical appointment");
   assert.deepEqual(importedSF2Month.students[1].attendance.slice(0, 2), ["Tardy", "Excused"]);
@@ -8745,11 +8786,11 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.deepEqual(attendanceSummary.students.map((student, index) => {
     const monthStudent = importedSF2Month.students[index];
     const monthPresent = monthStudent.attendance.reduce((total, status) =>
-      total + (status === "Present" || status === "Tardy" ? 1 : 0), 0);
+      total + (status === "HalfDayPresent" ? 0.5 : ["Present", "Tardy", "Excused"].includes(status) ? 1 : 0), 0);
     const monthAbsent = monthStudent.attendance.filter((status) =>
       status === "Absent" || status === "AbsentX").length;
     const dailyStatus = summaryDailyStatuses.get(student.id);
-    const dailyPresent = dailyStatus === "Present" || dailyStatus === "Tardy" ? 1 : 0;
+    const dailyPresent = ["Present", "Tardy", "Excused"].includes(dailyStatus) ? 1 : 0;
     const dailyAbsent = dailyStatus === "Absent" ? 1 : 0;
     const months = Object.fromEntries(attendanceSummary.months.map((month) => {
       const monthly = { present: 0, absent: 0 };
@@ -8765,7 +8806,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
     }));
     return {
       id: student.id,
-      present: monthPresent + (dailyStatus === "Present" || dailyStatus === "Tardy" ? 1 : 0),
+      present: monthPresent + (["Present", "Tardy", "Excused"].includes(dailyStatus) ? 1 : 0),
       absent: monthAbsent + (dailyStatus === "Absent" ? 1 : 0),
       months,
     };
@@ -8899,17 +8940,17 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.equal(exportedSF2Sheet.getCell("AK127").value.result, 1);
   assert.equal(
     exportedSF2Sheet.getCell("AL127").value.result,
-    (femaleRosterCount * importedSchoolDays.length - 2) / importedSchoolDays.length,
+    (femaleRosterCount * importedSchoolDays.length - 2.5) / importedSchoolDays.length,
   );
   assert.equal(
     exportedSF2Sheet.getCell("AM127").value.result,
-    (finalStudents.length * importedSchoolDays.length - 2) / importedSchoolDays.length,
+    (finalStudents.length * importedSchoolDays.length - 2.5) / importedSchoolDays.length,
   );
   assert.equal(exportedSF2Sheet.getCell("AG63").value.result, maleRosterCount * importedSchoolDays.length);
   assert.equal(exportedSF2Sheet.getCell("AG114").value.result,
-    femaleRosterCount * importedSchoolDays.length - 2);
+    femaleRosterCount * importedSchoolDays.length - 2.5);
   assert.equal(exportedSF2Sheet.getCell("AG115").value.result,
-    finalStudents.length * importedSchoolDays.length - 2);
+    finalStudents.length * importedSchoolDays.length - 2.5);
   for (const rowNumber of sf2StudentRows) {
     assert.equal(
       exportedSF2Sheet.getRow(rowNumber).hidden,
@@ -8925,8 +8966,11 @@ test("registrations persist in the workbook and can sign in after a restart", as
     .find((column) => exportedSF2Sheet.getCell(10, column).value === importedSchoolDays[0]);
   const exportedSecondDayColumn = Array.from({ length: 25 }, (_, index) => index + 7)
     .find((column) => exportedSF2Sheet.getCell(10, column).value === importedSchoolDays[1]);
+  const exportedThirdDayColumn = Array.from({ length: 25 }, (_, index) => index + 7)
+    .find((column) => exportedSF2Sheet.getCell(10, column).value === importedSchoolDays[2]);
   assert.equal(exportedSF2Sheet.getCell(addedStudentExportRow, exportedFirstDayColumn).value, "X");
   assert.equal(exportedSF2Sheet.getCell(addedStudentExportRow, exportedSecondDayColumn).value, "CC");
+  assert.equal(exportedSF2Sheet.getCell(addedStudentExportRow, exportedThirdDayColumn).value, "H");
   assert.equal(exportedSF2Sheet.getCell(importedStudentExportRow, exportedFirstDayColumn).value, "T");
   assert.equal(exportedSF2Sheet.getCell(importedStudentExportRow, exportedSecondDayColumn).value, "E");
   const dateSpecificRemarks = exportedSF2Sheet.getCell(addedStudentExportRow, 34).value;
@@ -8967,7 +9011,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   const reasonlessAbsenceMarks = {};
   roundTripAttendanceResult.dates.forEach((date, index) => {
     const status = roundTripAttendanceResult.students[0].attendance[index];
-    const mark = { Absent: "CC", AbsentX: "x", Tardy: "T", Excused: "e" }[status];
+    const mark = { Absent: "CC", AbsentX: "x", HalfDayPresent: "h", Tardy: "T", Excused: "e" }[status];
     if (mark) reasonlessAbsenceMarks[Number(date.slice(-2))] = mark;
   });
   const absentWithoutSF2Remark = await createSF2Upload(attendanceMonth, [
@@ -9061,13 +9105,13 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.deepEqual((await summaryAfterNoClass.json()).students.map(({ id, present, absent }) =>
     ({ id, present, absent })), savedNoClassData.students.map((student) => {
     const present = student.attendance.reduce((total, status) =>
-      total + (status === "Present" || status === "Tardy" ? 1 : 0), 0);
+      total + (status === "HalfDayPresent" ? 0.5 : ["Present", "Tardy", "Excused"].includes(status) ? 1 : 0), 0);
     const absent = student.attendance.filter((status) =>
       status === "Absent" || status === "AbsentX").length;
     const dailyStatus = summaryDailyStatuses.get(student.id);
     return {
       id: student.id,
-      present: present + (dailyStatus === "Present" || dailyStatus === "Tardy" ? 1 : 0),
+      present: present + (dailyStatus === "Present" || dailyStatus === "Tardy" || dailyStatus === "Excused" ? 1 : 0),
       absent: absent + (dailyStatus === "Absent" ? 1 : 0),
     };
   }));

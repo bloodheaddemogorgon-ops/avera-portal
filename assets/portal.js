@@ -1718,7 +1718,10 @@
   function restoreAttendanceHeaderControls(){
     $("attendanceHead").querySelectorAll(".attendance-day-type,.attendance-no-class-reason").forEach(function(input){
       var date=input.parentElement.dataset.attendanceDate;
-      input.disabled=Boolean(attendanceData&&attendanceHolidayTitle(attendanceData,date));
+      input.disabled=Boolean(attendanceData&&(
+        attendanceHolidayTitle(attendanceData,date)
+        ||(attendanceData.nonInstructionalDates||[]).includes(date)
+      ));
     });
   }
 
@@ -1728,6 +1731,7 @@
     }):[];
     result.students=rosterStudents;
     if(!Array.isArray(result.noClassDates))result.noClassDates=[];
+    if(!Array.isArray(result.nonInstructionalDates))result.nonInstructionalDates=[];
     if(!result.noClassReasons||typeof result.noClassReasons!=="object")result.noClassReasons={};
     $("clearAttendanceMonth").disabled=rosterStudents.length===0;
     $("clearAttendanceMonth").title="Clear attendance within the school-year dates for the entire class and month.";
@@ -1762,9 +1766,13 @@
       dayHeader.textContent=String(Number(date.slice(-2)));
       dayHeader.title=new Date(date+"T00:00:00").toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
       var holidayTitle=attendanceHolidayTitle(result,date);
+      var isNonInstructional=result.nonInstructionalDates.includes(date);
       if(result.noClassDates.includes(date)){
         dayHeader.classList.add("attendance-no-class");
         dayHeader.title+=" — "+noClassDisplayLabel(result,date);
+      }else if(isNonInstructional){
+        dayHeader.classList.add("attendance-non-instructional");
+        dayHeader.title+=" — Outside Instructional Block; attendance locked";
       }
       if(date===todayDate){
         dayHeader.classList.add("attendance-today");
@@ -1778,18 +1786,20 @@
       secondHeaderRow.appendChild(weekdayHeader);
       var dayTypeCell=document.createElement("th");
       dayTypeCell.className="attendance-day-type-cell";
+      dayTypeCell.classList.toggle("attendance-non-instructional-cell",isNonInstructional&&!result.noClassDates.includes(date));
       dayTypeCell.dataset.attendanceDate=date;
       var dayTypeSelect=document.createElement("select");
       dayTypeSelect.className="attendance-day-type";
       dayTypeSelect.setAttribute("aria-label","Class schedule for "
         +new Date(date+"T00:00:00").toLocaleDateString(undefined,{month:"long",day:"numeric"})
-        +(holidayTitle?" — No Class – "+holidayTitle:""));
+        +(holidayTitle?" — No Class – "+holidayTitle:"")
+        +(isNonInstructional?" — Outside Instructional Block; locked":""));
       dayTypeSelect.add(new Option("Class Day","class"));
       var noClassOption=new Option("Holiday/No Class","no-class");
       if(holidayTitle)noClassOption.textContent="No Class – "+holidayTitle;
       dayTypeSelect.add(noClassOption);
       dayTypeSelect.value=result.noClassDates.includes(date)?"no-class":"class";
-      dayTypeSelect.disabled=Boolean(holidayTitle);
+      dayTypeSelect.disabled=Boolean(holidayTitle)||isNonInstructional;
       dayTypeCell.appendChild(dayTypeSelect);
       var reasonInput=document.createElement("input");
       reasonInput.type="text";
@@ -1799,7 +1809,7 @@
       reasonInput.setAttribute("aria-label","Reason for no class on "+new Date(date+"T00:00:00").toLocaleDateString(undefined,{month:"long",day:"numeric"}));
       reasonInput.value=result.noClassReasons[date]||"";
       reasonInput.hidden=!result.noClassDates.includes(date);
-      reasonInput.disabled=Boolean(holidayTitle);
+      reasonInput.disabled=Boolean(holidayTitle)||isNonInstructional;
       dayTypeCell.appendChild(reasonInput);
       thirdHeaderRow.appendChild(dayTypeCell);
       reasonInput.addEventListener("input",function(){
@@ -1895,8 +1905,8 @@
       var totals={Present:0,Absent:0,Tardy:0};
       students.forEach(function(student){
         student.attendance.forEach(function(status){
-          if(status==="Present"||status==="Tardy")totals.Present+=1;
-          else if(isAttendanceAbsent(status))totals.Absent+=1;
+          totals.Present+=attendancePresentCredit(status);
+          if(isAttendanceAbsent(status))totals.Absent+=1;
           if(status==="Tardy")totals.Tardy+=1;
         });
       });
@@ -1904,7 +1914,9 @@
     }
     function updateStatusLocks(student,row){
       if(student.remarks==="Transferred In"&&!student.statusInherited&&student.statusDate){
-        student.lockedDates=result.dates.filter(function(date){return date<student.statusDate});
+        student.lockedDates=result.dates.filter(function(date){
+          return date<student.statusDate||result.nonInstructionalDates.includes(date);
+        });
       }else{
         student.lockedDates=(student.statusBaselineLockedDates||[]).slice();
       }
@@ -1968,21 +1980,29 @@
         var daily={Present:0,Absent:0,Tardy:0};
         students.forEach(function(student){
           var status=student.attendance[index];
-          if(status==="Present")daily.Present+=1;
-          else if(isAttendanceAbsent(status))daily.Absent+=1;
+          daily.Present+=attendancePresentCredit(status);
+          if(isAttendanceAbsent(status))daily.Absent+=1;
           if(status==="Tardy")daily.Tardy+=1;
         });
         cell.className="attendance-tally";
         cell.dataset.dayIndex=String(index);
+        var isNonInstructional=result.nonInstructionalDates.includes(date)
+          &&!result.noClassDates.includes(date);
         if(result.noClassDates.includes(date)){
           cell.classList.add("attendance-no-class-cell");
           cell.textContent=noClassDisplayLabel(result,date);
+        }else if(isNonInstructional){
+          cell.classList.add("attendance-non-instructional-cell");
+          cell.textContent="N/A";
         }
         if(date===todayDate)cell.classList.add("attendance-today");
-        if(!result.noClassDates.includes(date))cell.textContent=daily.Present?String(daily.Present):"";
+        if(!result.noClassDates.includes(date)&&!isNonInstructional){
+          cell.textContent=daily.Present?String(daily.Present):"";
+        }
         cell.title=result.noClassDates.includes(date)
           ?noClassDisplayLabel(result,date)
-          :"Present: "+daily.Present+", Absent: "+daily.Absent+", Tardy: "+daily.Tardy;
+          :isNonInstructional?"Outside the Instructional Block; attendance locked."
+            :"Present: "+daily.Present+", Absent: "+daily.Absent+", Tardy: "+daily.Tardy;
         row.appendChild(cell);
       });
       var totals=totalsFor(students);
@@ -2005,18 +2025,22 @@
         var daily={Present:0,Absent:0,Tardy:0};
         students.forEach(function(student){
           var status=student.attendance[index];
-          if(status==="Present")daily.Present+=1;
-          else if(isAttendanceAbsent(status))daily.Absent+=1;
+          daily.Present+=attendancePresentCredit(status);
+          if(isAttendanceAbsent(status))daily.Absent+=1;
           if(status==="Tardy")daily.Tardy+=1;
         });
         var cell=row.cells[index+1];
         if(result.dates[index]===todayDate)cell.classList.add("attendance-today");
         var isNoClass=result.noClassDates.includes(date);
+        var isNonInstructional=result.nonInstructionalDates.includes(date)&&!isNoClass;
         cell.classList.toggle("attendance-no-class-cell",isNoClass);
-        cell.textContent=isNoClass?noClassDisplayLabel(result,date):(daily.Present?String(daily.Present):"");
+        cell.classList.toggle("attendance-non-instructional-cell",isNonInstructional);
+        cell.textContent=isNoClass?noClassDisplayLabel(result,date)
+          :isNonInstructional?"N/A":(daily.Present?String(daily.Present):"");
         cell.title=isNoClass
           ?noClassDisplayLabel(result,date)
-          :"Present: "+daily.Present+", Absent: "+daily.Absent+", Tardy: "+daily.Tardy;
+          :isNonInstructional?"Outside the Instructional Block; attendance locked."
+            :"Present: "+daily.Present+", Absent: "+daily.Absent+", Tardy: "+daily.Tardy;
       });
       var totals=totalsFor(students);
       statusKeys.forEach(function(status,index){
@@ -2055,8 +2079,10 @@
         statusCell.className="attendance-student-day";
         statusCell.dataset.dayIndex=String(index);
         var isNoClass=result.noClassDates.includes(date);
+        var isNonInstructional=result.nonInstructionalDates.includes(date);
         var isStatusLocked=student.lockedDates.includes(date);
         statusCell.classList.toggle("attendance-no-class-cell",isNoClass);
+        statusCell.classList.toggle("attendance-non-instructional-cell",isNonInstructional&&!isNoClass);
         if(date===todayDate)statusCell.classList.add("attendance-today");
         var noClassMark=document.createElement("span");
         noClassMark.className="attendance-no-class-mark";
@@ -2064,19 +2090,32 @@
         noClassMark.textContent=noClassDisplayLabel(result,date);
         noClassMark.title=noClassMark.textContent;
         noClassMark.hidden=!isNoClass;
+        var nonInstructionalMark=document.createElement("span");
+        nonInstructionalMark.className="attendance-non-instructional-mark";
+        nonInstructionalMark.dataset.dayIndex=String(index);
+        nonInstructionalMark.textContent="N/A";
+        nonInstructionalMark.title="Outside the Instructional Block; attendance locked.";
+        nonInstructionalMark.setAttribute("role","img");
+        nonInstructionalMark.setAttribute("aria-label","Outside the Instructional Block; attendance locked.");
+        nonInstructionalMark.hidden=!isNonInstructional||isNoClass;
         var select=document.createElement("select");
         select.className="attendance-day-select";
         select.setAttribute("aria-label",student.name+", "+new Date(date+"T00:00:00").toLocaleDateString(undefined,{month:"long",day:"numeric"}));
-        select.title="Blank: Present; CC or X: Absent; T: Tardy; E: Excused";
+        select.title="-: Present; CC: Cutting Class (absent); H: Half Day Present (0.5); T: Tardy (present); E: Excused (present); X: Absent";
         select.dataset.studentId=student.id;
         select.dataset.dayIndex=String(index);
-        select.disabled=isNoClass||isStatusLocked;
-        select.hidden=isNoClass;
-        result.statuses.filter(function(status){return ["Present","Absent","Tardy","Excused"].includes(status)}).forEach(function(status){
-          var code=status==="Present"?"-":status==="Absent"?"CC":status==="Tardy"?"T":"E";
-          select.add(new Option(code,status));
+        select.disabled=isNoClass||isStatusLocked||isNonInstructional;
+        select.hidden=isNoClass||isNonInstructional;
+        [
+          {status:"Present",code:"-"},
+          {status:"Absent",code:"CC"},
+          {status:"HalfDayPresent",code:"H"},
+          {status:"Tardy",code:"T"},
+          {status:"Excused",code:"E"},
+          {status:"AbsentX",code:"X"}
+        ].forEach(function(option){
+          if(result.statuses.includes(option.status))select.add(new Option(option.code,option.status));
         });
-        select.add(new Option("X","AbsentX"));
         select.value=student.attendance[index];
         var reasonInput=document.createElement("input");
         reasonInput.type="text";
@@ -2087,9 +2126,9 @@
         reasonInput.dataset.studentId=student.id;
         reasonInput.dataset.dayIndex=String(index);
         reasonInput.setAttribute("aria-label","Optional reason for "+student.name+" on "+date);
-        reasonInput.hidden=!hasReason(student.attendance[index])||isNoClass;
+        reasonInput.hidden=!hasReason(student.attendance[index])||isNoClass||isNonInstructional;
         reasonInput.required=false;
-        reasonInput.disabled=isNoClass||isStatusLocked;
+        reasonInput.disabled=isNoClass||isStatusLocked||isNonInstructional;
         reasonInput.addEventListener("input",function(){
           var studentRecord=attendanceData.students.find(function(entry){return entry.id===student.id});
           studentRecord.reasons[index]=reasonInput.value;
@@ -2102,11 +2141,7 @@
           $("attendanceNotice").textContent="";
           $("attendanceNotice").classList.remove("error");
           var studentRecord=attendanceData.students.find(function(entry){return entry.id===student.id});
-          var previousStatus=studentRecord.attendance[index];
-          var previousTotalStatus=previousStatus==="AbsentX"?"Absent":previousStatus;
-          if(Object.prototype.hasOwnProperty.call(studentTotals,previousTotalStatus))studentTotals[previousTotalStatus]-=1;
           var selectedStatus=select.value;
-          var selectedTotalStatus=selectedStatus==="AbsentX"?"Absent":selectedStatus;
           studentRecord.attendance[index]=selectedStatus;
           if(!hasReason(selectedStatus))studentRecord.reasons[index]="";
           reasonInput.value=studentRecord.reasons[index]||"";
@@ -2114,13 +2149,13 @@
           reasonInput.required=false;
           reasonInput.placeholder=reasonPlaceholder(selectedStatus);
           if(hasReason(selectedStatus)&&!reasonInput.disabled)reasonInput.focus();
-          if(Object.prototype.hasOwnProperty.call(studentTotals,selectedTotalStatus))studentTotals[selectedTotalStatus]+=1;
+          var updatedStudentTotals=totalsFor([studentRecord]);
           statusKeys.forEach(function(status){
-            row.querySelector('[data-total="'+status+'"]').textContent=String(studentTotals[status]);
+            row.querySelector('[data-total="'+status+'"]').textContent=String(updatedStudentTotals[status]);
           });
           refreshAllSummaryRows();
         });
-        statusCell.append(noClassMark,select,reasonInput);
+        statusCell.append(noClassMark,nonInstructionalMark,select,reasonInput);
         row.appendChild(statusCell);
       });
       statusKeys.forEach(function(status){
@@ -2308,20 +2343,23 @@
 
   function countClassDays(result){
     var noClassDates=new Set(Array.isArray(result.noClassDates)?result.noClassDates:[]);
+    var nonInstructionalDates=new Set(Array.isArray(result.nonInstructionalDates)?result.nonInstructionalDates:[]);
     var dates=Array.isArray(result.dates)?result.dates:[];
     return dates.filter(function(date){
       var weekday=new Date(date+"T00:00:00").getDay();
-      return weekday!==0&&weekday!==6&&!noClassDates.has(date);
+      return weekday!==0&&weekday!==6&&!noClassDates.has(date)&&!nonInstructionalDates.has(date);
     }).length;
   }
 
   function calculateMonthlyAttendanceStats(result,schoolYear){
     var month=result.month;
     var noClassDates=new Set(Array.isArray(result.noClassDates)?result.noClassDates:[]);
+    var nonInstructionalDates=new Set(Array.isArray(result.nonInstructionalDates)?result.nonInstructionalDates:[]);
     var dates=Array.isArray(result.dates)?result.dates:[];
     var classDates=dates.filter(function(date){
       var weekday=new Date(date+"T00:00:00").getDay();
-      return date<=schoolYear.endDate&&weekday!==0&&weekday!==6&&!noClassDates.has(date);
+      return date<=schoolYear.endDate&&weekday!==0&&weekday!==6
+        &&!noClassDates.has(date)&&!nonInstructionalDates.has(date);
     });
     var firstFriday=schoolYear.startDate;
     while(new Date(firstFriday+"T00:00:00").getDay()!==5){
@@ -2412,7 +2450,8 @@
       var hadFiveConsecutiveAbsences=false;
       dates.forEach(function(date,index){
         var weekday=new Date(date+"T00:00:00").getDay();
-        if(date>schoolYear.endDate||weekday===0||weekday===6||noClassDates.has(date))return;
+        if(date>schoolYear.endDate||weekday===0||weekday===6
+          ||noClassDates.has(date)||nonInstructionalDates.has(date))return;
         if(!isActiveOn(student,date)){
           absentStreak=0;
           return;
@@ -2420,7 +2459,7 @@
         var status=student.attendance[index]||"";
         groups.forEach(function(group){
           group.possible+=1;
-          if(status==="Present"||status==="Tardy")group.present+=1;
+          group.present+=attendancePresentCredit(status);
         });
         if(status==="Absent"||status==="AbsentX"){
           absentStreak+=1;
@@ -2434,7 +2473,148 @@
     return{days:classDates.length,totals:totals};
   }
 
+  var instructionalAttendanceCalendarRequest=null;
+  var instructionalAttendanceCalendarLoaded=false;
+
+  function calculateInstructionalAttendanceRows(calendar,holidays){
+    if(!calendar||!Array.isArray(calendar.terms)
+      ||typeof calendar.firstDay!=="string"||typeof calendar.lastDay!=="string"){
+      throw new Error("The DepEd school-calendar response is invalid.");
+    }
+    function parseDate(value){
+      var match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+      if(!match)throw new Error("The DepEd school-calendar response contains an invalid date.");
+      var date=new Date(Date.UTC(Number(match[1]),Number(match[2])-1,Number(match[3])));
+      if(date.toISOString().slice(0,10)!==value){
+        throw new Error("The DepEd school-calendar response contains an invalid date.");
+      }
+      return date;
+    }
+    var firstDate=parseDate(calendar.firstDay);
+    var lastDate=parseDate(calendar.lastDay);
+    if(firstDate>lastDate)throw new Error("The DepEd school-calendar date range is invalid.");
+    var nonWorkingHolidayDates=new Set((Array.isArray(holidays)?holidays:[])
+      .filter(function(holiday){return holiday&&holiday.isNonWorking===true&&typeof holiday.date==="string"})
+      .map(function(holiday){return holiday.date}));
+    var monthCursor=new Date(Date.UTC(firstDate.getUTCFullYear(),firstDate.getUTCMonth(),1));
+    var rows=[];
+    while(monthCursor<=lastDate){
+      var monthStart=monthCursor.toISOString().slice(0,10);
+      var nextMonth=new Date(Date.UTC(monthCursor.getUTCFullYear(),monthCursor.getUTCMonth()+1,1));
+      var monthEnd=new Date(nextMonth);
+      monthEnd.setUTCDate(monthEnd.getUTCDate()-1);
+      var monthEndIso=monthEnd.toISOString().slice(0,10);
+      var monthTerms=calendar.terms.filter(function(term){
+        return term&&typeof term.startDate==="string"&&typeof term.endDate==="string"
+          &&term.startDate<=monthEndIso&&term.endDate>=monthStart;
+      });
+      if(!monthTerms.length){
+        rows.push({month:monthStart.slice(0,7),term:"—",startDate:"",endDate:"",days:0});
+      }else{
+        monthTerms.forEach(function(term){
+          var block=term.instructionalBlock;
+          var days=0;
+          if(block&&typeof block.startDate==="string"&&typeof block.endDate==="string"){
+            var start=block.startDate>monthStart?block.startDate:monthStart;
+            var end=block.endDate<monthEndIso?block.endDate:monthEndIso;
+            if(start<=end){
+              var date=parseDate(start);
+              var last=parseDate(end);
+              while(date<=last){
+                var dateIso=date.toISOString().slice(0,10);
+                var weekday=date.getUTCDay();
+                if(weekday!==0&&weekday!==6&&!nonWorkingHolidayDates.has(dateIso))days+=1;
+                date.setUTCDate(date.getUTCDate()+1);
+              }
+            }
+          }
+          rows.push({
+            month:monthStart.slice(0,7),
+            term:term.name||"—",
+            startDate:block&&block.startDate||"",
+            endDate:block&&block.endDate||"",
+            days:days
+          });
+        });
+      }
+      monthCursor=nextMonth;
+    }
+    return rows;
+  }
+
+  function formatInstructionalCalendarDate(value){
+    if(!value)return "—";
+    var parts=value.split("-").map(Number);
+    return new Intl.DateTimeFormat("en-PH",{
+      year:"numeric",month:"short",day:"numeric",timeZone:"UTC"
+    }).format(new Date(Date.UTC(parts[0],parts[1]-1,parts[2])));
+  }
+
+  function renderInstructionalAttendanceCalendar(rows){
+    var body=$("attendanceInstructionalDaysRows");
+    body.replaceChildren();
+    rows.forEach(function(item){
+      var row=document.createElement("tr");
+      [
+        new Intl.DateTimeFormat(undefined,{month:"long",year:"numeric",timeZone:"UTC"})
+          .format(new Date(item.month+"-01T00:00:00Z")),
+        item.term,
+        formatInstructionalCalendarDate(item.startDate),
+        formatInstructionalCalendarDate(item.endDate),
+        String(item.days)
+      ].forEach(function(value){
+        var cell=document.createElement("td");
+        cell.textContent=value;
+        row.appendChild(cell);
+      });
+      body.appendChild(row);
+    });
+  }
+
+  function loadInstructionalAttendanceCalendar(){
+    if(instructionalAttendanceCalendarLoaded||instructionalAttendanceCalendarRequest)return;
+    var status=$("attendanceInstructionalDaysStatus");
+    status.textContent="Loading the DepEd school calendar and synced non-working holidays…";
+    status.classList.remove("error");
+    instructionalAttendanceCalendarRequest=api("/api/teacher-calendar/school-year").then(function(calendar){
+      if(!calendar||!Array.isArray(calendar.terms)||typeof calendar.firstDay!=="string"
+        ||typeof calendar.lastDay!=="string"){
+        throw new Error("The DepEd school-calendar response is invalid.");
+      }
+      var years=new Set([calendar.firstDay.slice(0,4),calendar.lastDay.slice(0,4)]);
+      return Promise.all(Array.from(years).map(function(year){
+        return api("/api/teacher-calendar/holidays?year="+encodeURIComponent(year));
+      })).then(function(bundles){
+        var holidays=[];
+        var holidaySources=new Set();
+        var holidayWarnings=new Set();
+        bundles.forEach(function(bundle){
+          if(!bundle||!Array.isArray(bundle.holidays)||!bundle.sync
+            ||!bundle.sync.national||!bundle.sync.local){
+            throw new Error("The synced holiday-calendar response is invalid.");
+          }
+          holidays=holidays.concat(bundle.holidays);
+          [bundle.sync.national,bundle.sync.local].forEach(function(source){
+            if(source.sourceName)holidaySources.add(source.sourceName);
+            if(source.warning)holidayWarnings.add(source.warning);
+          });
+        });
+        renderInstructionalAttendanceCalendar(calculateInstructionalAttendanceRows(calendar,holidays));
+        status.textContent="Source: "+(calendar.sourceName||"DepEd school calendar")
+          +". Holiday sources: "+Array.from(holidaySources).join(", ")
+          +". Weekdays in each Instructional Block, less dates marked non-working."
+          +(holidayWarnings.size?" Holiday feed notice: "+Array.from(holidayWarnings).join(" "):"");
+        instructionalAttendanceCalendarLoaded=true;
+      });
+    }).catch(function(error){
+      status.textContent="Instructional attendance days could not be calculated: "+error.message;
+      status.classList.add("error");
+      instructionalAttendanceCalendarRequest=null;
+    });
+  }
+
   function renderMonthlyAttendanceSummary(result){
+    loadInstructionalAttendanceCalendar();
     var range=attendanceSchoolYearRange();
     var container=$("attendanceMonthSummaryRows");
     if(!range||!result||!Array.isArray(result.students)){
@@ -2508,6 +2688,7 @@
     var today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
     return weekday!==0&&weekday!==6&&date<=today
       &&!(result.noClassDates||[]).includes(date)
+      &&!(result.nonInstructionalDates||[]).includes(date)
       &&!((student&&student.lockedDates)||[]).includes(date);
   }
 
@@ -2568,7 +2749,7 @@
       var autoMarked=applyDefaultPresent(result);
       attendanceDirty=autoMarked;
       if(autoMarked){
-        $("attendanceNotice").textContent="Unmarked class days are set to Present (-). Change only learners who were absent, tardy or excused, then click Save Attendance.";
+        $("attendanceNotice").textContent="Unmarked class days are set to Present (-). Change only learners who were half-day present, tardy, excused or absent, then click Save Attendance.";
       }
       var visibleStudents=filterStudentsForActiveSection(result.students);
       renderAttendance(Object.assign({},result,{students:visibleStudents}));
@@ -2699,7 +2880,7 @@
     }
     $("attendanceSummaryEmpty").hidden=result.students.length>0;
     $("attendanceSheetName").textContent=isAll?"Full School Year":monthLabel(attendanceSummarySheet);
-    $("attendanceSheetNote").textContent="Present includes tardy days. Excused, unmarked, no-class and locked days are excluded.";
+    $("attendanceSheetNote").textContent="Present includes tardy and excused days; half-day present counts as 0.5. Unmarked, no-class and locked days are excluded.";
 
     var tabs=$("attendanceSheetTabs");
     tabs.replaceChildren();
@@ -4752,6 +4933,7 @@
           (student.attendance||[]).forEach(function(status,index){
             if(source.noClassDates&&source.noClassDates.includes(source.dates[index]))return;
             if(status==="Present")totals.Present++;
+            else if(status==="HalfDayPresent")totals.Present+=0.5;
             else if(status==="Tardy")totals.Tardy++;
             else if(String(status).indexOf("Excused")===0)totals.Excused++;
             else if(status==="Absent"||String(status).indexOf("Absent")===0)totals.Absent++;
@@ -4790,8 +4972,8 @@
         ?"Could not load roster.":"Loading roster…");
 
       var totals=dashboardAttendanceTotals();
-      var attended=totals.Present+totals.Tardy;
-      var recorded=attended+totals.Absent+totals.Excused;
+      var attended=totals.Present+totals.Tardy+totals.Excused;
+      var recorded=attended+totals.Absent;
       var attendanceReady=dashboardData.attendanceMonth!==undefined
         &&dashboardData.attendanceSummary!==undefined;
       var attendanceFailed=dashboardData.attendanceMonth===null&&dashboardData.attendanceSummary===null;
@@ -4799,7 +4981,7 @@
         ?Math.round(attended/recorded*100)+"%":"—");
       dashboardSetText("dashboardAttendanceSubline",attendanceFailed
         ?"Could not load attendance."
-        :attendanceReady?attended+" present · "+totals.Absent+" absent · "+totals.Tardy+" tardy"
+        :attendanceReady?attended+" counted present · "+totals.Absent+" absent · "+totals.Tardy+" tardy"
           +(totals.Excused?" · "+totals.Excused+" excused":"")
         :"Loading attendance…");
 
@@ -10598,6 +10780,8 @@
       loadedHolidayYear:null,
       profileDistrict:"",
       teacherProfile:null,
+      teacherProfileRefreshing:false,
+      teacherProfileRefreshSequence:0,
       profileError:"",
       scheduleLessons:Object.create(null),
       scheduleLessonDrafts:Object.create(null),
@@ -10616,6 +10800,18 @@
       activeTaskId:null,
       selectedDate:""
     };
+    window.addEventListener("teacherClassProgramSaved",function(event){
+      var profile=event.detail;
+      if(!profile)return;
+      if(!calendarState.teacherProfile){
+        if(calendarState.mode==="class-schedule")refreshTeacherScheduleProfile();
+        return;
+      }
+      calendarState.teacherProfile.classProgram=profile.classProgram;
+      calendarState.teacherProfile.classProgramSubjects=profile.classProgramSubjects;
+      calendarState.teacherProfile.classProgramCustomSubjects=profile.classProgramCustomSubjects;
+      if(calendarState.mode==="class-schedule")renderTeacherClassSchedule();
+    });
     var calendarGrid=$("teacherCalendarGrid");
     var calendarDialog=$("teacherCalendarEventDialog");
     var calendarClockTimer=null;
@@ -11291,13 +11487,16 @@
         (calendarState.view==="week"?"Week: ":calendarState.view==="year"?"Year: ":"Month: ")+calendarPeriodLabel(range);
       var requestSequence=++calendarState.loadSequence;
       var startUpMessages=[];
+      var profileRefreshSequence=calendarState.teacherProfileRefreshSequence;
       var initializeProfile=calendarState.initialized?Promise.resolve():api("/api/teacher/profile").then(function(profile){
+        if(profileRefreshSequence!==calendarState.teacherProfileRefreshSequence)return;
         calendarState.teacherProfile=profile;
         calendarState.profileError="";
         calendarState.profileDistrict=profile.district||"";
         var matchedMunicipality=calendarMunicipalityMatches(calendarState.profileDistrict);
         if(matchedMunicipality)$("teacherCalendarMunicipality").value=matchedMunicipality;
       }).catch(function(error){
+        if(profileRefreshSequence!==calendarState.teacherProfileRefreshSequence)return;
         calendarState.teacherProfile=null;
         calendarState.profileError=error.message;
         startUpMessages.push("Teacher profile could not be loaded; choose a municipality manually. "+error.message);
@@ -11771,7 +11970,7 @@
       schedulePeriods.forEach(function(period,rowIndex){period.row=rowIndex+2});
       return {blocks:blocks,conflicts:conflicts,periods:schedulePeriods};
     }
-    function renderTeacherScheduleEmpty(message){
+    function renderTeacherScheduleEmpty(message,actionLabel){
       var grid=$("teacherScheduleGrid");
       calendarState.schedulePeriods=[];
       grid.replaceChildren();
@@ -11780,8 +11979,44 @@
       grid.style.gridTemplateRows="auto";
       var empty=document.createElement("div");
       empty.className="teacher-schedule-empty";
-      empty.textContent=message;
+      var description=document.createElement("p");
+      description.textContent=message;
+      empty.appendChild(description);
+      if(actionLabel){
+        var action=document.createElement("button");
+        action.type="button";
+        action.className="btn primary";
+        action.textContent=actionLabel;
+        action.addEventListener("click",function(){
+          showDashboardPage("profile");
+          var tab=$("teacherProfileClassProgramTab");
+          selectTeacherProfileTab(tab);
+          tab.focus();
+        });
+        empty.appendChild(action);
+      }
       grid.appendChild(empty);
+    }
+    function refreshTeacherScheduleProfile(){
+      var sequence=++calendarState.teacherProfileRefreshSequence;
+      calendarState.teacherProfileRefreshing=true;
+      calendarState.profileError="";
+      renderTeacherClassSchedule();
+      api("/api/teacher/profile").then(function(profile){
+        if(sequence!==calendarState.teacherProfileRefreshSequence)return;
+        if(!profile||typeof profile!=="object"){
+          throw new Error("The teacher profile could not be loaded.");
+        }
+        calendarState.teacherProfile=profile;
+        calendarState.profileDistrict=profile.district||"";
+      }).catch(function(error){
+        if(sequence!==calendarState.teacherProfileRefreshSequence)return;
+        calendarState.profileError=error.message||"The teacher profile could not be loaded.";
+      }).finally(function(){
+        if(sequence!==calendarState.teacherProfileRefreshSequence)return;
+        calendarState.teacherProfileRefreshing=false;
+        renderTeacherClassSchedule();
+      });
     }
     function renderTeacherScheduleSync(result){
       var region=$("teacherScheduleSyncRegion");
@@ -12628,7 +12863,8 @@
       calendarState.scheduleSyncRequestSequence++;
       calendarState.schedulePeriods=[];
       updateTeacherScheduleTermFilter();
-      if(calendarState.loading&&!calendarState.teacherProfile){
+      if(calendarState.teacherProfileRefreshing
+        ||(calendarState.loading&&!calendarState.teacherProfile)){
         status.textContent="Loading your saved Class Program…";
         renderTeacherScheduleSync({
           status:"loading",
@@ -12661,12 +12897,16 @@
       if(!calendarState.teacherProfile||!Array.isArray(calendarState.teacherProfile.classProgram)
         ||!calendarState.teacherProfile.classProgram.length){
         status.textContent="No saved Class Program.";
+        $("teacherScheduleTerm").disabled=true;
         renderTeacherScheduleSync({
           status:"configuration-error",
-          message:"Add a grade level and Class Program before synchronizing curriculum lessons.",
+          message:"Save a Class Program in Teacher Profile before synchronizing curriculum lessons.",
           items:[],conflicts:[],skipped_subjects:[]
         });
-        renderTeacherScheduleEmpty("No class schedule is set up yet. Add periods and subjects in Teacher Profile → Class Program.");
+        renderTeacherScheduleEmpty(
+          "No saved class schedule was found. Set up periods and subjects in Teacher Profile, then save your Class Program.",
+          "Set up Class Program"
+        );
         return;
       }
       var schedule;
@@ -12935,6 +13175,7 @@
       if(isSchedule){
         updateTeacherScheduleWeekControls();
         renderTeacherClassSchedule();
+        refreshTeacherScheduleProfile();
       }else{
         $("teacherCalendarPrevious").disabled=false;
         $("teacherCalendarNext").disabled=false;
@@ -14435,6 +14676,10 @@
   $("topSettingsButton").onclick=function(){
     if(currentUser&&currentUser.role==="teacher")showDashboardPage("settings");
   };
+  function attendancePresentCredit(status){
+    if(status==="HalfDayPresent")return 0.5;
+    return status==="Present"||status==="Tardy"||status==="Excused"?1:0;
+  }
   function hasReason(status){return status==="Absent"||status==="AbsentX"||status==="Excused"}
   function reasonPlaceholder(status){return status==="Excused"?"Excuse reason (optional)":"Absence reason (optional)"}
 
@@ -16466,12 +16711,7 @@
         })
       });
       renderTeacherClassProgram(result.classProgram,result.classProgramSubjects,result.classProgramCustomSubjects);
-      if(calendarState.teacherProfile){
-        calendarState.teacherProfile.classProgram=result.classProgram;
-        calendarState.teacherProfile.classProgramSubjects=result.classProgramSubjects;
-        calendarState.teacherProfile.classProgramCustomSubjects=result.classProgramCustomSubjects;
-        if(calendarState.mode==="class-schedule")renderTeacherClassSchedule();
-      }
+      window.dispatchEvent(new CustomEvent("teacherClassProgramSaved",{detail:result}));
       updateTeacherProfileDirtyState();
       $("teacherClassProgramNotice").textContent="Class Program saved to your signed-in account.";
     }catch(error){

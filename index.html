@@ -521,9 +521,11 @@
               <p class="field-hint" id="attendanceSchoolYearHint">Attendance is limited to the dates set in Teacher Profile. National non-working holidays sync automatically from Teacher Calendar; weekends and all Holiday/No Class dates are excluded from school-day totals.</p>
               <div class="attendance-legend" aria-label="Attendance mark legend">
                 <span class="attendance-chip" data-status="Present"><b>-</b> Present</span>
-                <span class="attendance-chip" data-status="Tardy"><b>T</b> Tardy</span>
-                <span class="attendance-chip" data-status="Excused"><b>E</b> Excused</span>
-                <span class="attendance-chip" data-status="Absent"><b>CC / X</b> Absent</span>
+                <span class="attendance-chip" data-status="HalfDayPresent"><b>H</b> Half Day Present (0.5)</span>
+                <span class="attendance-chip" data-status="Tardy"><b>T</b> Tardy (present)</span>
+                <span class="attendance-chip" data-status="Excused"><b>E</b> Excused (present)</span>
+                <span class="attendance-chip" data-status="Absent"><b>CC</b> Cutting Class (absent)</span>
+                <span class="attendance-chip" data-status="AbsentX"><b>X</b> Absent</span>
                 <span class="attendance-chip" data-status="NC"><b>NC</b> Holiday / No class</span>
                 <span class="attendance-unsaved" id="attendanceUnsaved" role="status" hidden>● Unsaved changes</span>
               </div>
@@ -553,7 +555,7 @@
                 <div class="attendance-guidance" aria-label="Attendance recording guidance">
                   <div class="attendance-guidance-item">
                     <strong>Daily attendance marks</strong>
-                    <p>Blank means Present. Use T for Tardy, E for Excused, or CC/X for Absent.</p>
+                    <p>- means Present; H means Half Day Present (0.5); T and E count as Present; CC is Cutting Class; X is Absent.</p>
                   </div>
                   <div class="attendance-guidance-item">
                     <strong>Absences and monthly remarks</strong>
@@ -592,6 +594,25 @@
                 </div>
                 <p class="attendance-month-summary-note">Attendance rates use eligible class days for each learner. Learners without a dated “Transferred In” status are treated as enrolled by the school-year cut-off because individual admission dates are not stored.</p>
               </section>
+              <section class="data-card attendance-instructional-days" aria-labelledby="attendanceInstructionalDaysTitle">
+                <div class="data-card-header"><h2 id="attendanceInstructionalDaysTitle">SY 2026–2027 Instructional Attendance Days</h2></div>
+                <div class="table-wrap" role="region" aria-label="Instructional attendance days by month and term" tabindex="0">
+                  <table class="student-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Month</th>
+                        <th scope="col">Term</th>
+                        <th scope="col">Instructional Block Start</th>
+                        <th scope="col">Instructional Block End</th>
+                        <th scope="col">Attendance Days Counted</th>
+                      </tr>
+                    </thead>
+                    <tbody id="attendanceInstructionalDaysRows"></tbody>
+                  </table>
+                </div>
+                <p class="attendance-month-summary-note" id="attendanceInstructionalDaysStatus" role="status" aria-live="polite">Loading the DepEd school calendar and synced non-working holidays…</p>
+                <p class="attendance-month-summary-note">Counts include weekdays only inside each Instructional Block; Opening Blocks and all End-of-Term Blocks are excluded. Holidays are deducted only when the synced holiday calendar marks them non-working. Future holidays not yet listed and school-specific suspensions or No Class dates are not included.</p>
+              </section>
               <p class="notice" id="attendanceNotice" role="status" aria-live="polite"></p>
             </div>
             <div id="attendanceSummaryPanel" role="tabpanel" aria-labelledby="attendanceSummaryTab" hidden>
@@ -613,8 +634,8 @@
                 </div>
                 <div class="attendance-summary-guidance">
                   <strong>How totals are counted</strong>
-                  <p>Present and Tardy each count as one present day; Absent counts as one absent day. Each month shows separate Present and Absent totals, followed by school-year totals.</p>
-                  <p>Excused, unmarked days, Holiday/No Class dates, and locked status dates are not counted.</p>
+                  <p>Present, Tardy and Excused count as one present day; H counts as 0.5 present day; CC and X count as absent. Monthly and school-year totals use these values.</p>
+                  <p>Unmarked days, Holiday/No Class dates, and locked status dates are not counted.</p>
                 </div>
               </div>
               <p class="notice" id="attendanceSummaryNotice" role="status" aria-live="polite"></p>
@@ -1580,16 +1601,18 @@
               </div>
               <div class="teacher-profile-tab-panel" id="teacherProfileClassProgramPanel" role="tabpanel" aria-labelledby="teacherProfileClassProgramTab" tabindex="0">
                 <div class="class-program-toolbar">
-                  <p>Set each period's minutes to update its time. Only the first period's start and end are editable.</p>
-                  <button class="btn" id="saveTeacherClassProgram" type="button">Save Class Program</button>
-                  <label class="class-program-download-option" for="teacherClassProgramDownloadType">
-                    <span>Choose a program to download</span>
-                    <select id="teacherClassProgramDownloadType">
-                      <option value="" selected disabled>Select a program</option>
-                      <option value="class">CLASS PROGRAM</option>
-                      <option value="teacher">TEACHER'S PROGRAM</option>
-                    </select>
-                  </label>
+                  <p class="class-program-edit-hint" id="classProgramEditableTimes"><strong>Editable times:</strong> Click the highlighted Start or End in Period 1. Other period times are calculated from their minutes.</p>
+                  <div class="class-program-toolbar-actions" role="group" aria-label="Class Program actions">
+                    <button class="btn" id="saveTeacherClassProgram" type="button">Save Class Program</button>
+                    <label class="class-program-download-option" for="teacherClassProgramDownloadType">
+                      <span>Choose a program to download</span>
+                      <select id="teacherClassProgramDownloadType">
+                        <option value="" selected disabled>Select a program</option>
+                        <option value="class">CLASS PROGRAM</option>
+                        <option value="teacher">TEACHER'S PROGRAM</option>
+                      </select>
+                    </label>
+                  </div>
                 </div>
                 <p class="notice error" id="teacherClassProgramError" role="alert"></p>
                 <p class="notice" id="teacherClassProgramNotice" role="status" aria-live="polite"></p>
@@ -1611,7 +1634,7 @@
                       <th scope="col">Friday</th>
                     </tr>
                     <tr>
-                      <td><div class="time-range"><div class="time-input"><span>Start</span><button id="classProgramStartDisplay0" class="class-program-time-display" type="button" aria-controls="classProgramStart0" aria-expanded="false" aria-label="Edit period 1 start time">07:30 AM</button><input id="classProgramStart0" class="class-program-time-start" type="time" value="07:30" data-default-value="07:30" inputmode="numeric" autocomplete="off" required hidden aria-label="Period 1 start time"></div><div class="time-input"><span>End</span><button id="classProgramEndDisplay0" class="class-program-time-display" type="button" aria-controls="classProgramEnd0" aria-expanded="false" aria-label="Edit period 1 end time">07:45 AM</button><input id="classProgramEnd0" class="class-program-time-end" type="time" value="07:45" data-default-value="07:45" inputmode="numeric" autocomplete="off" required hidden aria-label="Period 1 end time"></div></div></td>
+                      <td><div class="time-range"><div class="time-input"><span>Start</span><button id="classProgramStartDisplay0" class="class-program-time-display" type="button" aria-controls="classProgramStart0" aria-describedby="classProgramEditableTimes" aria-expanded="false" aria-label="Edit period 1 start time">07:30 AM</button><input id="classProgramStart0" class="class-program-time-start" type="time" value="07:30" data-default-value="07:30" inputmode="numeric" autocomplete="off" required hidden aria-label="Period 1 start time"></div><div class="time-input"><span>End</span><button id="classProgramEndDisplay0" class="class-program-time-display" type="button" aria-controls="classProgramEnd0" aria-describedby="classProgramEditableTimes" aria-expanded="false" aria-label="Edit period 1 end time">07:45 AM</button><input id="classProgramEnd0" class="class-program-time-end" type="time" value="07:45" data-default-value="07:45" inputmode="numeric" autocomplete="off" required hidden aria-label="Period 1 end time"></div></div></td>
                       <td><input id="classProgramMinutes0" class="class-program-minutes" type="number" value="15" data-default-value="15" min="1" max="1439" step="1" inputmode="numeric" required aria-label="Period 1 duration in minutes"></td>
                       <td colspan="5" class="class-program-subject-cell" data-subject="Flag Raising Ceremony">Flag Raising Ceremony</td>
                     </tr>

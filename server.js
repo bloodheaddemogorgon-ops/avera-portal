@@ -771,7 +771,7 @@ const SF2_STATUS_BY_MARK = new Map([
   ["-", "Present"],
   ["x", "AbsentX"],
   ["cc", "Absent"],
-  ["h", "Absent"],
+  ["h", "HalfDayPresent"],
   ["l", "Tardy"],
   ["t", "Tardy"],
   ["e", "Excused"],
@@ -782,6 +782,7 @@ const SF2_MARK_BY_STATUS = new Map([
   ["Present", ""],
   ["Absent", "CC"],
   ["AbsentX", "X"],
+  ["HalfDayPresent", "H"],
   ["Tardy", "T"],
   ["Excused", "E"],
 ]);
@@ -1026,7 +1027,7 @@ function getPhilIriStartingPassage(score, guide, language) {
     : `${gradeDescription} (lowest available ${language} passage)`;
 }
 
-const ATTENDANCE_STATUSES = ["Present", "Absent", "AbsentX", "Tardy", "Excused"];
+const ATTENDANCE_STATUSES = ["Present", "Absent", "AbsentX", "Tardy", "Excused", "HalfDayPresent"];
 const GRADE_1_SUBJECTS = [
   ["language", "Language"],
   ["readingAndLiteracy", "Reading and Literacy"],
@@ -7906,14 +7907,17 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
               noClassDates.add(attendanceDateText(calendarRow.getCell(calendarColumns.date).value));
             }
           }
-            for (const [monthKey, month] of attendanceMonths) {
-              month.classDays = attendanceSchoolDays(monthKey)
-                .filter((date) => !noClassDates.has(date)).length;
-            }
-            const statusEvents = monthlyAttendanceStatusEvents(workbook, session, [studentId]);
-            const studentStatusEvents = statusEvents.get(studentId) || [];
-            for (const [monthKey, month] of attendanceMonths) {
-              const eligibleDates = attendanceSchoolDays(monthKey).filter((date) => !noClassDates.has(date));
+          for (const [monthKey, month] of attendanceMonths) {
+            const nonInstructionalDates = new Set(attendanceNonInstructionalDates(monthKey));
+            month.classDays = attendanceSchoolDays(monthKey)
+              .filter((date) => !noClassDates.has(date) && !nonInstructionalDates.has(date)).length;
+          }
+          const statusEvents = monthlyAttendanceStatusEvents(workbook, session, [studentId]);
+          const studentStatusEvents = statusEvents.get(studentId) || [];
+          for (const [monthKey, month] of attendanceMonths) {
+            const nonInstructionalDates = new Set(attendanceNonInstructionalDates(monthKey));
+            const eligibleDates = attendanceSchoolDays(monthKey)
+              .filter((date) => !noClassDates.has(date) && !nonInstructionalDates.has(date));
             const lockedDays = eligibleDates.filter((date) =>
               isAttendanceDateLocked(studentStatusEvents, date)).length;
             month.present = eligibleDates.length - lockedDays;
@@ -7931,7 +7935,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
               const month = attendanceMonths.get(date.slice(0, 7));
               if (!month) continue;
               const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
-              if (weekday === 0 || weekday === 6 || noClassDates.has(date)) continue;
+              if (weekday === 0 || weekday === 6 || noClassDates.has(date)
+                || isAttendanceDateOutsideInstructionalBlock(date)) continue;
               if (cellText(attendanceRow.getCell(attendanceColumns.studentId).value) !== studentId
                 || isAttendanceDateLocked(studentStatusEvents, date)) continue;
               const status = normalizeAttendanceStatus(attendanceRow.getCell(attendanceColumns.status).value);
@@ -10027,6 +10032,23 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     });
   }
 
+  function isAttendanceDateOutsideInstructionalBlock(date) {
+    if (!Array.isArray(schoolCalendar.terms)
+      || typeof schoolCalendar.firstDay !== "string"
+      || typeof schoolCalendar.lastDay !== "string"
+      || date < schoolCalendar.firstDay
+      || date > schoolCalendar.lastDay) return false;
+    return !schoolCalendar.terms.some((term) => {
+      const block = term && term.instructionalBlock;
+      return block && typeof block.startDate === "string" && typeof block.endDate === "string"
+        && date >= block.startDate && date <= block.endDate;
+    });
+  }
+
+  function attendanceNonInstructionalDates(month, schoolYear = null) {
+    return attendanceSchoolDays(month, schoolYear).filter(isAttendanceDateOutsideInstructionalBlock);
+  }
+
   function attendanceDateText(value) {
     return value instanceof Date ? value.toISOString().slice(0, 10) : cellText(value);
   }
@@ -10205,14 +10227,21 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     const status = cellText(value);
     if (status === "-") return "Present";
     if (status === "Late") return "Tardy";
-    if (status === "Half-day" || status.toLowerCase() === "cc" || status.toLowerCase() === "h") {
-      return "Absent";
+    const normalized = status.toLowerCase();
+    if (normalized === "half-day" || normalized === "half day" || normalized === "half day present" || normalized === "h") {
+      return "HalfDayPresent";
     }
-    return status.toLowerCase() === "x" ? "AbsentX" : status;
+    if (normalized === "cc") return "Absent";
+    return normalized === "x" ? "AbsentX" : status;
   }
 
   function isAbsentAttendanceStatus(status) {
     return status === "Absent" || status === "AbsentX";
+  }
+
+  function attendancePresentCredit(status) {
+    if (status === "HalfDayPresent") return 0.5;
+    return status === "Present" || status === "Tardy" || status === "Excused" ? 1 : 0;
   }
 
   function normalizeMonthlyAttendanceRemark(value) {
@@ -10347,6 +10376,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     const schoolYear = await getAttendanceSchoolYear(session);
     validateAttendanceMonthInSchoolYear(month, schoolYear);
     const dates = attendanceSchoolDays(month, schoolYear);
+    const nonInstructionalDates = attendanceNonInstructionalDates(month, schoolYear);
+    const nonInstructionalDateSet = new Set(nonInstructionalDates);
     const nonWorkingHolidays = await getNonWorkingHolidays(`${month}-01`, `${month}-31`);
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
@@ -10414,7 +10445,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       }
       for (const student of students) {
         dates.forEach((date, index) => {
-          if (noClassDates.has(date)) {
+          if (noClassDates.has(date) || nonInstructionalDateSet.has(date)) {
             student.attendance[index] = "";
             student.reasons[index] = "";
           }
@@ -10436,25 +10467,27 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
             if (!normalizeMonthlyAttendanceRemark(remark)) student.remarks = remark;
           }
         }
-        for (const student of students) {
-          const event = latestMonthlyStatus(statusEvents.get(student.id) || [], month);
-          if (event && (event.status !== "Transferred In" || event.date.startsWith(`${month}-`))) {
-            student.remarks = event.status;
-            student.statusDate = event.date;
-            student.statusInherited = !event.date.startsWith(`${month}-`);
-          }
-          const events = statusEvents.get(student.id) || [];
-          student.lockedDates = dates.filter((date) => isAttendanceDateLocked(events, date));
-          student.attendanceLocked = student.lockedDates.length === dates.length;
-          const baselineEvents = events.filter((statusEvent) => !statusEvent.date.startsWith(`${month}-`));
-          student.statusBaselineLockedDates = dates.filter((date) => isAttendanceDateLocked(baselineEvents, date));
-          dates.forEach((date, index) => {
-            if (student.lockedDates.includes(date)) {
-              student.attendance[index] = "";
-              student.reasons[index] = "";
-            }
-          });
+      }
+      for (const student of students) {
+        const event = latestMonthlyStatus(statusEvents.get(student.id) || [], month);
+        if (event && (event.status !== "Transferred In" || event.date.startsWith(`${month}-`))) {
+          student.remarks = event.status;
+          student.statusDate = event.date;
+          student.statusInherited = !event.date.startsWith(`${month}-`);
         }
+        const events = statusEvents.get(student.id) || [];
+        student.lockedDates = dates.filter((date) =>
+          nonInstructionalDateSet.has(date) || isAttendanceDateLocked(events, date));
+        student.attendanceLocked = student.lockedDates.length === dates.length;
+        const baselineEvents = events.filter((statusEvent) => !statusEvent.date.startsWith(`${month}-`));
+        student.statusBaselineLockedDates = dates.filter((date) =>
+          nonInstructionalDateSet.has(date) || isAttendanceDateLocked(baselineEvents, date));
+        dates.forEach((date, index) => {
+          if (student.lockedDates.includes(date)) {
+            student.attendance[index] = "";
+            student.reasons[index] = "";
+          }
+        });
       }
       const attendanceHolidays = [...nonWorkingHolidays].map(([date, holiday]) => ({
         date,
@@ -10474,6 +10507,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         localHolidays: attendanceHolidays
           .filter((holiday) => holiday.kind === "local")
           .map(({ date, title }) => ({ date, title })),
+        nonInstructionalDates,
         students,
       };
     });
@@ -10520,7 +10554,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           ) continue;
           const studentId = cellText(row.getCell(columns.studentId).value);
           const date = attendanceDateText(row.getCell(columns.date).value);
-          if (!studentsById.has(studentId) || date < schoolYear.startDate || date > schoolYear.endDate) continue;
+          if (!studentsById.has(studentId) || date < schoolYear.startDate || date > schoolYear.endDate
+            || isAttendanceDateOutsideInstructionalBlock(date)) continue;
           recordsByLearnerDate.set(`${studentId}\u0000${date}`, {
             studentId,
             date,
@@ -10540,16 +10575,16 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           student.months[month] = monthSummary;
           continue;
         }
-        if (record.status === "Present" || record.status === "Tardy") {
-          student.present += 1;
-          monthSummary.present += 1;
+        const presentCredit = attendancePresentCredit(record.status);
+        if (presentCredit) {
+          student.present += presentCredit;
+          monthSummary.present += presentCredit;
         } else if (isAbsentAttendanceStatus(record.status)) {
           student.absent += 1;
           monthSummary.absent += 1;
         }
         student.months[month] = monthSummary;
-        if (record.status === "Present" || record.status === "Tardy"
-          || isAbsentAttendanceStatus(record.status)) {
+        if (presentCredit || isAbsentAttendanceStatus(record.status)) {
           if (!firstDate || record.date < firstDate) firstDate = record.date;
           if (!lastDate || record.date > lastDate) lastDate = record.date;
         }
@@ -10575,6 +10610,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     const schoolYear = await getAttendanceSchoolYear(session);
     validateAttendanceMonthInSchoolYear(month, schoolYear);
     const dates = attendanceSchoolDays(month, schoolYear);
+    const nonInstructionalDateSet = new Set(attendanceNonInstructionalDates(month, schoolYear));
     const nonWorkingHolidays = await getNonWorkingHolidays(`${month}-01`, `${month}-31`);
     if (data.noClassDates !== undefined && !Array.isArray(data.noClassDates)) {
       throw new HttpError(400, "Choose valid dates to mark as Holiday/No Class.");
@@ -10635,11 +10671,9 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         throw new HttpError(400, "Choose the date the learner status took effect.");
       }
       const statuses = record.attendance.map((status) => {
-        const normalized = status === "Late"
-          ? "Tardy"
-          : status === "Half-day" ? "Absent" : status;
+        const normalized = normalizeAttendanceStatus(status);
         if (typeof normalized !== "string" || (normalized !== "" && !ATTENDANCE_STATUSES.includes(normalized))) {
-          throw new HttpError(400, "Choose Present, Absent (CC or X), Tardy, or Excused for each attendance day.");
+          throw new HttpError(400, "Choose Present (-), Half Day Present (H), Cutting Class (CC), Tardy (T), Excused (E), or Absent (X) for each attendance day.");
         }
         return normalized;
       });
@@ -10683,8 +10717,10 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           events.sort((left, right) => left.date.localeCompare(right.date));
         }
         for (let index = 0; index < dates.length; index += 1) {
-          if (isAttendanceDateLocked(events, dates[index])
-            && record.attendance[index]) {
+          if (nonInstructionalDateSet.has(dates[index]) && record.attendance[index]) {
+            throw new HttpError(400, `${dates[index]} is outside the Instructional Block. Attendance is locked.`);
+          }
+          if (isAttendanceDateLocked(events, dates[index]) && record.attendance[index]) {
             throw new HttpError(400, `${student.name}'s attendance is locked from ${dates[index]} because the learner is marked NLS or Transferred Out.`);
           }
         }
@@ -10895,6 +10931,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     const month = validateAttendanceMonth(monthValue);
     const schoolYear = await getAttendanceSchoolYear(session);
     validateAttendanceMonthInSchoolYear(month, schoolYear);
+    const nonInstructionalDates = new Set(attendanceNonInstructionalDates(month, schoolYear));
     const nonWorkingHolidays = await getNonWorkingHolidays(`${month}-01`, `${month}-31`);
     const importedRecords = await parseSF2Upload(buffer, month, schoolYear);
     return serializeWorkbook(async () => {
@@ -10927,7 +10964,9 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           continue;
         }
         for (const entry of record.attendance) {
-          if (entry.status === "No Class") importedNoClassDates.add(entry.date);
+          if (entry.status === "No Class" && !nonInstructionalDates.has(entry.date)) {
+            importedNoClassDates.add(entry.date);
+          }
         }
         matchedRecords.push({
           ...record,
@@ -10964,6 +11003,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           events.sort((left, right) => left.date.localeCompare(right.date));
         }
         for (const entry of record.attendance) {
+          if (nonInstructionalDates.has(entry.date)) continue;
           const locked = isAttendanceDateLocked(events, entry.date);
           if ((locked && entry.status !== "Locked" && entry.status !== "No Class")
             || (!locked && entry.status === "Locked")) {
@@ -11046,7 +11086,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       let importedDays = 0;
       for (const record of matchedRecords) {
         for (const entry of record.attendance) {
-          if (noClassDates.has(entry.date) || entry.status === "Locked" || entry.status === "No Class") continue;
+          if (nonInstructionalDates.has(entry.date) || noClassDates.has(entry.date)
+            || entry.status === "Locked" || entry.status === "No Class") continue;
           writeRow(attendanceSheet, [attendanceColumns.id], {
             [attendanceColumns.id]: `A${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
             [attendanceColumns.studentId]: record.student.id,
@@ -11195,7 +11236,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     writeSignatory("AE145", teacherProfile.schoolHead);
     const weekdayDates = attendance.dates;
     const classDayCount = weekdayDates.filter((date) =>
-      !attendance.noClassDates.includes(date)).length;
+      !attendance.noClassDates.includes(date)
+      && !(attendance.nonInstructionalDates || []).includes(date)).length;
     const instructionalDaysCell = sheet.getCell("AQ9");
     instructionalDaysCell.value = classDayCount;
     if (instructionalDaysCell.note) instructionalDaysCell.note = instructionalDaysCell.note;
@@ -11217,7 +11259,9 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       sheet.getCell(11, column).value = SF2_WEEKDAY_NAMES[(weekday + 6) % 7];
       const holidayTitle = nonWorkingHolidayNames.get(date);
       const noClassReason = cellText(attendance.noClassReasons[date]).trim() || holidayTitle;
-      if (attendance.noClassDates.includes(date)) {
+      if ((attendance.nonInstructionalDates || []).includes(date)) {
+        sheet.getCell(10, column).note = "Outside the Instructional Block. Attendance is locked.";
+      } else if (attendance.noClassDates.includes(date)) {
         sheet.getCell(10, column).note = noClassReason ? `No Class – ${noClassReason}` : "No Class";
       }
       dateColumns.set(date, column);
@@ -11263,6 +11307,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       for (const date of weekdayDates) {
         const dayIndex = weekdayIndices.get(date);
         const cell = row.getCell(dateColumns.get(date));
+        if ((attendance.nonInstructionalDates || []).includes(date)) continue;
         if (attendance.noClassDates.includes(date)) continue;
         if (student.lockedDates.includes(date)) {
           cell.value = "N/A";
@@ -11338,6 +11383,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       for (let rowNumber = firstRow; rowNumber <= lastRow; rowNumber += 1) {
         const student = studentRowsByNumber.get(rowNumber);
         let absences = 0;
+        let halfDays = 0;
         let countedDays = 0;
         if (student) {
           for (const date of weekdayDates) {
@@ -11347,17 +11393,18 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
             const dayIndex = weekdayIndices.get(date);
             const status = normalizeAttendanceStatus(student.attendance[dayIndex]);
             if (isAbsentAttendanceStatus(status)) absences += 1;
+            else if (status === "HalfDayPresent") halfDays += 1;
           }
         }
         formulaValue(
           sheet.getCell(`AF${rowNumber}`),
-          `IF(B${rowNumber}="","",COUNTIF(G${rowNumber}:AE${rowNumber},"CC")+COUNTIF(G${rowNumber}:AE${rowNumber},"x")+COUNTIF(G${rowNumber}:AE${rowNumber},"h"))`,
+          `IF(B${rowNumber}="","",COUNTIF(G${rowNumber}:AE${rowNumber},"CC")+COUNTIF(G${rowNumber}:AE${rowNumber},"x"))`,
           student ? absences : "",
         );
         formulaValue(
           sheet.getCell(`AG${rowNumber}`),
-          `IF(B${rowNumber}="","",$AJ$117-COUNTIF(G${rowNumber}:AE${rowNumber},"N/A")-AF${rowNumber})`,
-          student ? countedDays - absences : "",
+          `IF(B${rowNumber}="","",$AJ$117-COUNTIF(G${rowNumber}:AE${rowNumber},"N/A")-AF${rowNumber}-0.5*COUNTIF(G${rowNumber}:AE${rowNumber},"h"))`,
+          student ? countedDays - absences - halfDays * 0.5 : "",
         );
       }
       const totalRow = firstRow === SF2_FIRST_MALE_STUDENT_ROW ? 63 : 114;
@@ -11386,23 +11433,29 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
             const status = normalizeAttendanceStatus(student.attendance[weekdayIndices.get(date)]);
             return count + (isAbsentAttendanceStatus(status) ? 1 : 0);
           }, 0);
+          const studentHalfDays = weekdayDates.reduce((count, date) => {
+            if (attendance.noClassDates.includes(date) || student.lockedDates.includes(date)) return count;
+            return count + (normalizeAttendanceStatus(student.attendance[weekdayIndices.get(date)]) === "HalfDayPresent" ? 1 : 0);
+          }, 0);
           const studentClassDays = weekdayDates.filter((date) =>
             !attendance.noClassDates.includes(date) && !student.lockedDates.includes(date)).length;
-          return total + studentClassDays - studentAbsences;
+          return total + studentClassDays - studentAbsences - studentHalfDays * 0.5;
         }, 0),
       );
       for (let column = SF2_FIRST_DAY_COLUMN; column <= SF2_LAST_DAY_COLUMN; column += 1) {
         const letter = sheet.getColumn(column).letter;
         const date = weekdayDates[column - SF2_FIRST_DAY_COLUMN];
         const presentTotal = date && !attendance.noClassDates.includes(date)
+          && !(attendance.nonInstructionalDates || []).includes(date)
           ? registeredStudents.reduce((count, student) => {
             if (student.lockedDates.includes(date)) return count;
             const status = normalizeAttendanceStatus(student.attendance[weekdayIndices.get(date)]);
-            return count + (isAbsentAttendanceStatus(status) ? 0 : 1);
+            return count + (isAbsentAttendanceStatus(status) ? 0 : status === "HalfDayPresent" ? 0.5 : 1);
           }, 0)
           : 0;
         const dailyFormula = date && !attendance.noClassDates.includes(date)
-          ? `IF(${letter}10="","",COUNTA($B$${firstRow}:$B$${lastRow})-COUNTIF(${letter}${firstRow}:${letter}${lastRow},"CC")-COUNTIF(${letter}${firstRow}:${letter}${lastRow},"x")-COUNTIF(${letter}${firstRow}:${letter}${lastRow},"h")-COUNTIF(${letter}${firstRow}:${letter}${lastRow},"N/A")-COUNTIF(AH${firstRow}:AH${lastRow},"NLS*")-COUNTIF(AH${firstRow}:AH${lastRow},"Transferred Out*"))`
+          && !(attendance.nonInstructionalDates || []).includes(date)
+          ? `IF(${letter}10="","",COUNTA($B$${firstRow}:$B$${lastRow})-COUNTIF(${letter}${firstRow}:${letter}${lastRow},"CC")-COUNTIF(${letter}${firstRow}:${letter}${lastRow},"x")-0.5*COUNTIF(${letter}${firstRow}:${letter}${lastRow},"h")-COUNTIF(${letter}${firstRow}:${letter}${lastRow},"N/A")-COUNTIF(AH${firstRow}:AH${lastRow},"NLS*")-COUNTIF(AH${firstRow}:AH${lastRow},"Transferred Out*"))`
           : `IF(${letter}10="","",0)`;
         formulaValue(sheet.getCell(`${letter}${totalRow}`), dailyFormula, date ? presentTotal : "");
       }
@@ -11415,6 +11468,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       const letter = sheet.getColumn(column).letter;
       const date = weekdayDates[column - SF2_FIRST_DAY_COLUMN];
       const combinedDaily = date && !attendance.noClassDates.includes(date)
+        && !(attendance.nonInstructionalDates || []).includes(date)
         ? (sheet.getCell(`${letter}63`).value.result || 0) + (sheet.getCell(`${letter}114`).value.result || 0)
         : 0;
       formulaValue(sheet.getCell(`${letter}115`), `${letter}63+${letter}114`,
@@ -11530,6 +11584,9 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     if (!attendanceSchoolDays(date.slice(0, 7), schoolYear).includes(date)) {
       throw new HttpError(400, "Attendance can only be recorded on school days within the configured school year.");
     }
+    if (isAttendanceDateOutsideInstructionalBlock(date)) {
+      throw new HttpError(400, `${date} is outside the Instructional Block. Attendance is locked.`);
+    }
     const nonWorkingHoliday = (await getNonWorkingHolidays(date, date)).get(date);
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
@@ -11574,6 +11631,9 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     if (!attendanceSchoolDays(date.slice(0, 7), schoolYear).includes(date)) {
       throw new HttpError(400, "Attendance can only be recorded on school days within the configured school year.");
     }
+    if (isAttendanceDateOutsideInstructionalBlock(date)) {
+      throw new HttpError(400, `${date} is outside the Instructional Block. Attendance is locked.`);
+    }
     const nonWorkingHoliday = (await getNonWorkingHolidays(date, date)).get(date);
     if (!Array.isArray(data.records)) {
       throw new HttpError(400, "Submit an attendance status for every student.");
@@ -11589,7 +11649,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         throw new HttpError(400, "Each student must appear exactly once in the attendance list.");
       }
       if (!ATTENDANCE_STATUSES.includes(status)) {
-        throw new HttpError(400, "Choose Present, Absent (CC or X), Tardy, or Excused for each student.");
+        throw new HttpError(400, "Choose Present (-), Half Day Present (H), Cutting Class (CC), Tardy (T), Excused (E), or Absent (X) for each student.");
       }
       if (record?.reason !== undefined && (typeof record.reason !== "string" || record.reason.length > 500)) {
         throw new HttpError(400, "Each absence reason must be text no longer than 500 characters.");

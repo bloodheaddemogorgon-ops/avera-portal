@@ -531,8 +531,8 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 #attendancePage .data-card-header{flex-wrap:wrap}
 .attendance-no-class-summary{flex:1 1 100%;padding-top:12px;border-top:1px dashed var(--line);font-size:.82rem}
 .attendance-no-class-summary strong{display:block;margin-bottom:6px;color:var(--muted);font-size:.68rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
-.attendance-no-class-summary ul{display:flex;flex-wrap:wrap;gap:6px 8px;margin:0;padding:0;list-style:none}
-.attendance-no-class-summary li{padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--ink)}
+.attendance-no-class-summary ul{display:grid;grid-template-rows:repeat(4,max-content);grid-auto-flow:column;grid-auto-columns:max-content;gap:6px 8px;margin:0;padding:0;overflow-x:auto;list-style:none}
+.attendance-no-class-summary li{max-width:min(420px,75vw);padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--ink);overflow-wrap:anywhere}
 .attendance-no-class-summary li b{color:var(--accent)}
 .attendance-no-class-summary li em{color:var(--muted);font-style:normal}
 .attendance-metric strong{color:var(--accent);font-size:1.2rem;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
@@ -678,9 +678,12 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 #teacherProfileForm .teacher-profile-tab:hover:not([aria-selected="true"]){border-color:color-mix(in srgb,var(--accent) 30%,var(--line));background:color-mix(in srgb,var(--accent) 7%,var(--card));color:var(--accent)}
 #teacherProfileForm .teacher-profile-tab:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 35%,transparent);outline-offset:2px}
 #teacherProfileForm .teacher-profile-tab-panel{min-width:0}
-.class-program-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 12px}
+.class-program-toolbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,260px);grid-template-areas:"hint actions";align-items:stretch;gap:16px;margin:0 0 12px}
 .class-program-toolbar p{margin:0;color:var(--gd-text-secondary);font-size:.84rem}
-.class-program-download-option{display:grid;min-width:190px;gap:4px;color:var(--gd-text-secondary);font-size:.78rem;font-weight:700}
+.class-program-edit-hint{grid-area:hint;align-self:center;max-width:none;padding:10px 12px;border:1px solid color-mix(in srgb,var(--gd-primary) 38%,var(--gd-border));border-left:4px solid var(--gd-primary);border-radius:8px;background:color-mix(in srgb,var(--gd-primary) 9%,var(--gd-surface));color:var(--gd-text)!important;font-size:.84rem;line-height:1.4}
+.class-program-edit-hint strong{color:var(--gd-primary);font-weight:850}
+.class-program-toolbar-actions{display:grid;grid-area:actions;align-content:center;gap:10px;min-width:0}
+.class-program-download-option{display:grid;width:100%;min-width:0;gap:4px;color:var(--gd-text-secondary);font-size:.78rem;font-weight:700}
 .class-program-download-option select{width:100%;min-height:38px;padding:7px 30px 7px 10px;border:1px solid var(--gd-border);border-radius:8px;background:var(--gd-surface);color:var(--gd-text);font:inherit}
 .class-program-scroll{max-width:100%;overflow-x:auto}
 .class-program-table{width:100%;min-width:1000px;table-layout:fixed;border-collapse:separate;border-spacing:7px 6px;color:var(--gd-text);font-family:var(--gd-font-body);font-size:.78rem;text-align:center}
@@ -695,8 +698,9 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .time-range{display:grid;width:100%;min-height:58px;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:5px}
 .time-input{display:grid;min-width:0;gap:3px;color:var(--gd-text-secondary);font-size:.64rem;font-weight:700;text-align:left}
 .class-program-time-display,.time-input input{width:100%;min-width:0;min-height:32px;padding:6px 5px;border:1px solid var(--gd-border);border-radius:6px;background:var(--gd-surface);color:var(--gd-text);font:inherit;font-size:.74rem;text-align:center}
-.class-program-time-display{cursor:text}
-.class-program-time-display:hover{border-color:var(--gd-primary)}
+.class-program-time-display{cursor:default}
+.class-program-time-display:not(:disabled){border:2px solid var(--gd-primary);background:color-mix(in srgb,var(--gd-primary) 11%,var(--gd-surface));box-shadow:0 0 0 2px color-mix(in srgb,var(--gd-primary) 12%,transparent);color:var(--gd-primary);font-weight:850;cursor:pointer}
+.class-program-time-display:not(:disabled):hover{border-color:var(--gd-primary-dark);background:color-mix(in srgb,var(--gd-primary) 18%,var(--gd-surface))}
 .class-program-time-display:disabled{opacity:1;color:var(--gd-text);cursor:default}
 .time-input input{cursor:text}
 .time-input input[type="time"]::-webkit-calendar-picker-indicator{display:none}
@@ -708,8 +712,7 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .class-program-subject-dialog{width:min(440px,calc(100% - 24px));max-width:none;padding:0;border:1px solid var(--gd-border);background:var(--gd-surface);color:var(--gd-text)}
 .class-program-subject-dialog-body{padding:18px 24px 24px}
 @media(max-width:520px){
-  .class-program-toolbar{align-items:flex-start;flex-direction:column}
-  .class-program-download-option{width:100%;max-width:320px}
+  .class-program-toolbar{grid-template-columns:minmax(0,1fr);grid-template-areas:"hint" "actions"}
 }
 @media(max-width:520px){
   #teacherProfileForm{padding:0 12px 16px}
@@ -1047,7 +1050,8 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .teacher-schedule-now-marker{position:relative;z-index:5;height:2px;align-self:start;transform-origin:left center;background:#d92d20;pointer-events:none}
 .teacher-schedule-now-marker::before{position:absolute;top:-3px;left:-4px;width:8px;height:8px;border-radius:50%;background:#d92d20;content:""}
 .teacher-schedule-now-marker::after{position:absolute;top:-10px;left:5px;padding:0 3px;border-radius:3px;background:#d92d20;color:#fff;font-size:.55rem;font-weight:800;content:"Now"}
-.teacher-schedule-empty{grid-column:1/-1;padding:28px 18px;color:var(--muted);text-align:center}
+.teacher-schedule-empty{display:grid;grid-column:1/-1;justify-items:center;gap:12px;padding:28px 18px;color:var(--muted);text-align:center}
+.teacher-schedule-empty p{margin:0}
 .teacher-schedule-empty strong{display:block;margin-bottom:5px;color:var(--ink)}
 .teacher-schedule-sync{display:grid;min-width:0;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .teacher-schedule-sync-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
@@ -1418,8 +1422,12 @@ html[data-performance-mode="on"] *,html[data-performance-mode="on"] *::before,ht
 .attendance-status-badge{display:block;margin-top:3px;color:var(--muted);font-size:.65rem;font-weight:600;white-space:normal}
 .attendance-table th.attendance-day{min-width:44px}
 .attendance-table th.attendance-no-class{background:var(--soft);color:var(--muted)}
+.attendance-table th.attendance-non-instructional{background:var(--soft);color:var(--muted)}
+.attendance-table th.attendance-non-instructional-cell{background:var(--soft);color:var(--muted)}
 .attendance-table td.attendance-no-class-cell{background:#e6e6e6;color:#374151}
+.attendance-table td.attendance-non-instructional-cell{background:var(--soft);color:var(--muted)}
 .attendance-no-class-mark{display:inline-block;max-width:76px;font-size:.62rem;font-weight:800;line-height:1.15;white-space:normal}
+.attendance-non-instructional-mark{display:inline-block;font-size:.65rem;font-weight:800;letter-spacing:.02em}
 .attendance-table .attendance-today{background:var(--soft);box-shadow:inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
 .attendance-table th.attendance-today{color:var(--accent);font-weight:800}
 .attendance-table th.attendance-weekday{min-width:34px;font-size:.64rem}
@@ -1494,9 +1502,10 @@ html[data-performance-mode="on"] *,html[data-performance-mode="on"] *::before,ht
 .attendance-unsaved{margin-left:auto;padding:4px 12px;border-radius:999px;background:#fff3cd;color:#7a5200;font-size:.78rem;font-weight:800}
 .attendance-unsaved[hidden]{display:none}
 .attendance-chip[data-status="Present"],.attendance-day-select[data-status="Present"]{background:color-mix(in srgb,#2e9e5b 14%,var(--field))}
+.attendance-chip[data-status="HalfDayPresent"],.attendance-day-select[data-status="HalfDayPresent"]{background:color-mix(in srgb,#2e9e5b 14%,var(--field));border-color:#2e9e5b}
 .attendance-chip[data-status="Tardy"],.attendance-day-select[data-status="Tardy"]{background:color-mix(in srgb,#e0a800 28%,var(--field));border-color:#e0a800}
 .attendance-chip[data-status="Excused"],.attendance-day-select[data-status="Excused"]{background:color-mix(in srgb,#3b82f6 24%,var(--field));border-color:#3b82f6}
-.attendance-chip[data-status="Absent"],.attendance-day-select[data-status="Absent"],.attendance-day-select[data-status="AbsentX"]{background:color-mix(in srgb,#dc3545 26%,var(--field));border-color:#dc3545;font-weight:800}
+.attendance-chip[data-status="Absent"],.attendance-chip[data-status="AbsentX"],.attendance-day-select[data-status="Absent"],.attendance-day-select[data-status="AbsentX"]{background:color-mix(in srgb,#dc3545 26%,var(--field));border-color:#dc3545;font-weight:800}
 .attendance-chip[data-status="NC"]{background:#e6e6e6;color:#374151}
 .attendance-day-select{width:52px;min-height:36px;cursor:pointer}
 .attendance-table-scroll{max-height:calc(100vh - 250px);min-height:260px;overflow:auto}

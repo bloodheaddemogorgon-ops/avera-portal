@@ -93,9 +93,11 @@ test("teacher length of service updates from completed appointment years", async
 
 test("monthly attendance statistics respect enrollment dates, no-class days and attendance streaks", async () => {
   const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const presentCredit = script.match(/function attendancePresentCredit\(status\)\{[\s\S]*?\n  \}/);
   const calculation = script.match(/function calculateMonthlyAttendanceStats\(result,schoolYear\)\{[\s\S]*?\n  \}/);
+  assert.ok(presentCredit, "attendance present-credit helper exists");
   assert.ok(calculation, "monthly attendance statistics calculation exists");
-  const calculate = vm.runInNewContext(`${calculation[0]}; calculateMonthlyAttendanceStats`);
+  const calculate = vm.runInNewContext(`${presentCredit[0]}; ${calculation[0]}; calculateMonthlyAttendanceStats`);
   const monthData = {
     month: "2025-09",
     noClassDates: ["2025-09-09"],
@@ -143,6 +145,104 @@ test("monthly attendance statistics respect enrollment dates, no-class days and 
   assert.equal(editedResult.totals.Female.transferredIn, 0);
   assert.equal(editedResult.totals.Female.transferredOut, 1);
   assert.equal(editedResult.totals.Female.registered, 0);
+});
+
+test("instructional attendance days follow DepEd term blocks and synced non-working holidays", async () => {
+  const [script, schoolCalendar, nationalHolidays, html] = await Promise.all([
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "data", "calendar", "deped-2026-2027.json"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "data", "calendar", "philippines-2026.json"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
+  ]);
+  const calculation = script.match(/function calculateInstructionalAttendanceRows\(calendar,holidays\)\{[\s\S]*?\n  \}/);
+  assert.ok(calculation, "instructional attendance calculation exists");
+  const calculate = vm.runInNewContext(
+    `${calculation[0]}; calculateInstructionalAttendanceRows`,
+    { Date },
+  );
+  const rows = Array.from(
+    calculate(JSON.parse(schoolCalendar), JSON.parse(nationalHolidays).holidays),
+    (row) => [row.month, row.term, row.days],
+  );
+  assert.deepEqual(rows, [
+    ["2026-06", "Term 1", 12],
+    ["2026-07", "Term 1", 23],
+    ["2026-08", "Term 1", 19],
+    ["2026-09", "Term 1", 1],
+    ["2026-09", "Term 2", 11],
+    ["2026-10", "Term 2", 22],
+    ["2026-11", "Term 2", 19],
+    ["2026-12", "Term 2", 4],
+    ["2027-01", "Term 3", 20],
+    ["2027-02", "Term 3", 20],
+    ["2027-03", "Term 3", 17],
+    ["2027-04", "Term 3", 0],
+  ]);
+  assert.match(html, /Instructional Block Start[\s\S]*?Instructional Block End[\s\S]*?Attendance Days Counted/);
+  assert.match(script, /api\("\/api\/teacher-calendar\/school-year"\)[\s\S]*?api\("\/api\/teacher-calendar\/holidays\?year="/);
+});
+
+test("non-instructional dates are excluded from attendance-day totals", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const presentCredit = script.match(/function attendancePresentCredit\(status\)\{[\s\S]*?\n  \}/);
+  const count = script.match(/function countClassDays\(result\)\{[\s\S]*?\n  \}/);
+  const calculation = script.match(/function calculateMonthlyAttendanceStats\(result,schoolYear\)\{[\s\S]*?\n  \}/);
+  assert.ok(presentCredit, "attendance present-credit helper exists");
+  assert.ok(count, "attendance day count helper exists");
+  assert.ok(calculation, "monthly attendance calculation exists");
+  const helpers = vm.runInNewContext(
+    `(function(){${presentCredit[0]};${count[0]};${calculation[0]};return {countClassDays,calculateMonthlyAttendanceStats};})()`,
+  );
+  const result = {
+    month: "2026-06",
+    dates: ["2026-06-08", "2026-06-09", "2026-06-10", "2026-06-11", "2026-06-12"],
+    noClassDates: [],
+    nonInstructionalDates: ["2026-06-08", "2026-06-09"],
+    students: [{
+      gender: "Female",
+      attendance: ["", "", "Present", "Present", "Present"],
+      remarks: "",
+      statusDate: "",
+      statusEvents: [],
+    }],
+  };
+  const stats = helpers.calculateMonthlyAttendanceStats(result, {
+    startDate: "2026-06-08",
+    endDate: "2027-04-08",
+  });
+  assert.equal(helpers.countClassDays(result), 3);
+  assert.equal(stats.days, 3);
+  assert.equal(stats.totals.Female.possible, 3);
+  assert.equal(stats.totals.Female.present, 3);
+});
+
+test("attendance no-class dates flow into columns after four rows", async () => {
+  const styles = await fs.readFile(path.join(__dirname, "..", "assets", "portal.css"), "utf8");
+  assert.match(styles, /\.attendance-no-class-summary ul\{[^}]*grid-template-rows:repeat\(4,max-content\);[^}]*grid-auto-flow:column;[^}]*overflow-x:auto/);
+});
+
+test("tardy and excused marks count present, and half-day counts as one half", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const presentCredit = script.match(/function attendancePresentCredit\(status\)\{[\s\S]*?\n  \}/);
+  const calculation = script.match(/function calculateMonthlyAttendanceStats\(result,schoolYear\)\{[\s\S]*?\n  \}/);
+  assert.ok(presentCredit, "attendance present-credit helper exists");
+  assert.ok(calculation, "monthly attendance statistics calculation exists");
+  const calculate = vm.runInNewContext(
+    `(function(){${presentCredit[0]};${calculation[0]};return calculateMonthlyAttendanceStats;})()`,
+  );
+  const stats = calculate({
+    month: "2025-09",
+    noClassDates: [],
+    dates: ["2025-09-01", "2025-09-02", "2025-09-03", "2025-09-04", "2025-09-05", "2025-09-08"],
+    students: [{
+      gender: "Female",
+      statusEvents: [],
+      remarks: "",
+      attendance: ["Present", "Tardy", "Excused", "HalfDayPresent", "Absent", "AbsentX"],
+    }],
+  }, { startDate: "2025-09-01", endDate: "2026-06-30" });
+  assert.equal(stats.totals.Female.present, 3.5);
+  assert.equal(stats.totals.Female.possible, 6);
 });
 
 test("portal records are saved locally even when online storage settings are requested", async (context) => {
@@ -376,6 +476,17 @@ test("shared API keeps portal sessions isolated across local ports", async (cont
   assert.match(logout.headers.get("set-cookie"), /^grade5_session_teacher=;/);
 });
 
+test("saved class programs update calendar state through its own event boundary", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const saveFunction = script.match(
+    /async function saveTeacherClassProgram\(\)\{([\s\S]*?)\n  \}\n  async function downloadTeacherClassProgram/,
+  );
+  assert.ok(saveFunction, "class program save handler exists");
+  assert.doesNotMatch(saveFunction[1], /calendarState/);
+  assert.match(saveFunction[1], /window\.dispatchEvent\(new CustomEvent\("teacherClassProgramSaved",\{detail:result\}\)\)/);
+  assert.match(script, /window\.addEventListener\("teacherClassProgramSaved",function\(event\)\{[\s\S]*?calendarState\.teacherProfile\.classProgram=profile\.classProgram;[\s\S]*?renderTeacherClassSchedule\(\)/);
+});
+
 test("teacher calendar switches between school-year and weekly class schedule views", async () => {
   const [html, script, styles] = await Promise.all([
     fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
@@ -420,7 +531,19 @@ test("teacher calendar switches between school-year and weekly class schedule vi
   assert.match(modeSwitcher[1], /var enteringSchedule=mode==="class-schedule"&&calendarState\.mode!=="class-schedule"/);
   assert.match(modeSwitcher[1], /if\(enteringSchedule\)calendarState\.currentDate=new Date\(\)/);
   assert.match(modeSwitcher[1], /renderTeacherClassSchedule\(\)/);
+  assert.match(modeSwitcher[1], /refreshTeacherScheduleProfile\(\)/);
   assert.doesNotMatch(modeSwitcher[1], /loadTeacherCalendar\(\)/);
+  const scheduleProfileRefresh = script.match(/function refreshTeacherScheduleProfile\(\)\{([\s\S]*?)\n    \}/);
+  assert.ok(scheduleProfileRefresh, "class schedule refreshes the saved teacher profile");
+  assert.match(scheduleProfileRefresh[1], /api\("\/api\/teacher\/profile"\)/);
+  assert.match(scheduleProfileRefresh[1], /teacherProfileRefreshSequence/);
+  const scheduleEmpty = script.match(/function renderTeacherScheduleEmpty\(message,actionLabel\)\{([\s\S]*?)\n    \}/);
+  assert.ok(scheduleEmpty, "empty schedule can guide teachers to setup");
+  assert.match(scheduleEmpty[1], /action\.textContent=actionLabel/);
+  assert.match(scheduleEmpty[1], /showDashboardPage\("profile"\)/);
+  assert.match(scheduleEmpty[1], /selectTeacherProfileTab\(tab\)/);
+  assert.match(script, /Save a Class Program in Teacher Profile before synchronizing curriculum lessons\./);
+  assert.match(script, /"Set up Class Program"/);
   assert.match(script, /function calendarScheduleWeekOffset\(\)/);
   assert.match(script, /Math\.max\(-1,Math\.min\(1,offset\)\)\*7/);
   assert.match(script, /calendarState\.mode==="class-schedule"&&calendarScheduleWeekOffset\(\)<=-1\)return/);
