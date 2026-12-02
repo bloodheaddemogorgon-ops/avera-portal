@@ -6,6 +6,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const { createPortalFrontendServer } = require("../portal-frontend");
 const { createServer } = require("../server");
 
@@ -21,6 +22,128 @@ async function close(server) {
   server.closeAllConnections?.();
   await new Promise((resolve) => server.close(resolve));
 }
+
+test("sidebar stays open after navigation and toggle controls its state", async () => {
+  const [html, script, styles] = await Promise.all([
+    fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.css"), "utf8"),
+  ]);
+  assert.ok(script.indexOf("var calendarState={") < script.indexOf("calendarState.loading=true"), "calendar state is initialized before calendar functions run");
+  assert.match(html, /id="menuToggle"[^>]*aria-label="Expand sidebar"[^>]*title="Expand sidebar"[^>]*aria-controls="sidebar"[^>]*aria-expanded="false"/);
+  assert.match(html, /<span class="menu-toggle-icon" aria-hidden="true"><\/span>/);
+  assert.match(styles, /\.menu-toggle-icon::before\{[^}]*content:"›"/);
+  assert.match(styles, /\.menu-toggle\[aria-expanded="true"\] \.menu-toggle-icon::before\{content:"‹"/);
+  assert.match(html, /<span class="sr-only">Expand sidebar<\/span>/);
+  assert.match(script, /function focusContentSection\(section\)[\s\S]*?target\.focus\(\{preventScroll:true\}\)/);
+  const sidebarState = script.match(/function setSidebarOpen\(isOpen\)\{([\s\S]*?)\n  \}/);
+  assert.ok(sidebarState, "responsive sidebar state helper exists");
+  assert.match(sidebarState[1], /if\(sidebarMobileQuery\.matches\)/);
+  assert.match(sidebarState[1], /portal\.classList\.toggle\("sidebar-collapsed",!open\)/);
+  assert.match(sidebarState[1], /portal\.classList\.toggle\("sidebar-open",open\)/);
+  assert.match(sidebarState[1], /aria-expanded",String\(open\)/);
+  assert.match(sidebarState[1], /var label=open\?"Hide sidebar":"Expand sidebar"/);
+  assert.match(sidebarState[1], /setAttribute\("aria-label",label\)/);
+  assert.match(sidebarState[1], /setAttribute\("title",label\)/);
+  assert.match(sidebarState[1], /querySelector\("\.sr-only"\)\.textContent=label/);
+  assert.match(script, /sidebarMobileQuery\.addEventListener\("change"/);
+  assert.match(script, /function closeSidebar\(\)\{\s*setSidebarOpen\(false\);\s*\}/);
+  assert.match(script, /function showParentSection\(targetId\)[\s\S]*?if\(selected\)focusContentSection\(section\)/);
+  assert.doesNotMatch(script, /closeSidebar\(\);\s*\$\("workspace"\)\.scrollTop=0;\s*focusWorkspacePage\(page\)/);
+  const parentNavigation = script.match(/document\.querySelectorAll\("\[data-parent-target\]"\)\.forEach\(function\(button\)\{([\s\S]*?)\n  \}\);/);
+  assert.ok(parentNavigation, "parent navigation handlers exist");
+  assert.doesNotMatch(parentNavigation[1], /closeSidebar\(\)/);
+  assert.match(script, /\$\("menuToggle"\)\.onclick=function\(\)\{[\s\S]*?setSidebarOpen\(!isOpen\)/);
+  assert.match(styles, /\.portal-view\.sidebar-collapsed \.sidebar\{flex-basis:0;width:0/);
+});
+
+test("unauthenticated entry opens directly to the sign-in portal", async () => {
+  const [html, script, styles] = await Promise.all([
+    fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.css"), "utf8"),
+  ]);
+  assert.doesNotMatch(html, /landingPage|landing-page|landing-cta/);
+  assert.match(html, /<section class="card" id="authCard" aria-live="polite">/);
+  assert.match(script, /\$\("authCard"\)\.hidden=false;/);
+  assert.doesNotMatch(script, /landingPage|openSignIn|auth-form-active/);
+  assert.match(styles, /body:not\(\.portal-active\)\{\s*align-items:center;\s*grid-template-columns:minmax\(0,1fr\);/);
+  assert.match(styles, /body:not\(\.portal-active\)\{[\s\S]*?background:[\s\S]*?var\(--accent\)[\s\S]*?var\(--bg\)/);
+  assert.doesNotMatch(styles, /:root\[data-theme="light"\] body\{/);
+  assert.match(styles, /body:not\(\.portal-active\) main:has\(#authCard:not\(\[hidden\]\)\)\{[\s\S]*?width:min\(100%,520px\)/);
+  assert.match(styles, /body:not\(\.portal-active\) #authCard\{\s*padding:8px;\s*border-radius:32px;/);
+  assert.match(styles, /body:not\(\.portal-active\) #authCard #auth\{\s*padding:clamp\(16px,4vw,22px\);\s*border-radius:24px;/);
+});
+
+test("teacher length of service updates from completed appointment years", async () => {
+  const [html, script] = await Promise.all([
+    fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
+  ]);
+  assert.match(html, /id="teacherProfileLengthOfService"[^>]*readonly/);
+  const calculation = script.match(/function calculateTeacherLengthOfService\(firstAppointmentDate,today\)\{[\s\S]*?\n  \}/);
+  assert.ok(calculation, "service length calculation exists");
+  const calculate = vm.runInNewContext(`${calculation[0]}; calculateTeacherLengthOfService`, { Date });
+  assert.equal(calculate("2018-11-25", new Date(2026, 10, 24)), "7 Years");
+  assert.equal(calculate("2018-11-25", new Date(2026, 10, 25)), "8 Years");
+  assert.equal(calculate("2025-11-25", new Date(2026, 10, 25)), "1 Year");
+  assert.equal(calculate("2027-11-25", new Date(2026, 10, 25)), "0 Years");
+  assert.equal(calculate("2023-02-29", new Date(2026, 10, 25)), "");
+});
+
+test("monthly attendance statistics respect enrollment dates, no-class days and attendance streaks", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const calculation = script.match(/function calculateMonthlyAttendanceStats\(result,schoolYear\)\{[\s\S]*?\n  \}/);
+  assert.ok(calculation, "monthly attendance statistics calculation exists");
+  const calculate = vm.runInNewContext(`${calculation[0]}; calculateMonthlyAttendanceStats`);
+  const monthData = {
+    month: "2025-09",
+    noClassDates: ["2025-09-09"],
+    dates: [
+      "2025-09-01", "2025-09-02", "2025-09-03", "2025-09-04", "2025-09-05",
+      "2025-09-08", "2025-09-09", "2025-09-10", "2025-09-11", "2025-09-12",
+    ],
+    students: [
+      {
+        gender: "Male",
+        attendance: ["Absent", "AbsentX", "Absent", "Absent", "Absent", "Present", "Present", "Tardy", "Present", "Present"],
+        remarks: "NLS",
+        statusDate: "2025-09-11",
+        statusEvents: [{ status: "NLS", date: "2025-09-11" }],
+      },
+      {
+        gender: "Female",
+        attendance: ["Present", "Present", "Present", "Present", "Present", "Present", "Present", "Present", "Present", "Present"],
+        remarks: "Transferred In",
+        statusDate: "2025-09-08",
+        statusEvents: [{ status: "Transferred In", date: "2025-09-08" }],
+      },
+    ],
+  };
+  const schoolYear = { startDate: "2025-09-01", endDate: "2026-06-30" };
+  const result = calculate(monthData, schoolYear);
+  assert.equal(result.days, 9);
+  assert.equal(result.totals.Male.cutoff, 1);
+  assert.equal(result.totals.Female.cutoff, 0);
+  assert.equal(result.totals.Female.late, 1);
+  assert.equal(result.totals.Male.registered, 0);
+  assert.equal(result.totals.Female.registered, 1);
+  assert.equal(result.totals.Total.registered, 1);
+  assert.equal(result.totals.Male.absentFive, 1);
+  assert.equal(result.totals.Male.nls, 1);
+  assert.equal(result.totals.Female.transferredIn, 1);
+  assert.equal(result.totals.Male.present, 4);
+  assert.equal(result.totals.Female.present, 4);
+  assert.equal(result.totals.Female.possible, 4);
+
+  monthData.students[1].remarks = "Transferred Out";
+  monthData.students[1].statusDate = "2025-09-08";
+  const editedResult = calculate(monthData, schoolYear);
+  assert.equal(editedResult.totals.Female.late, 0);
+  assert.equal(editedResult.totals.Female.transferredIn, 0);
+  assert.equal(editedResult.totals.Female.transferredOut, 1);
+  assert.equal(editedResult.totals.Female.registered, 0);
+});
 
 test("portal records are saved locally even when online storage settings are requested", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "portal-local-only-"));
@@ -251,4 +374,109 @@ test("shared API keeps portal sessions isolated across local ports", async (cont
   });
   assert.equal(logout.status, 200);
   assert.match(logout.headers.get("set-cookie"), /^grade5_session_teacher=;/);
+});
+
+test("teacher calendar switches between school-year and weekly class schedule views", async () => {
+  const [html, script, styles] = await Promise.all([
+    fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.css"), "utf8"),
+  ]);
+  assert.match(html, /id="topbarClassScheduleToggle"[^>]*aria-label="Open class schedule"/);
+  assert.match(script, /\$\("topbarClassScheduleToggle"\)\.hidden=accountType!=="teacher"/);
+  assert.match(script, /\$\("topbarClassScheduleToggle"\)\.onclick=function\(\)\{[\s\S]*?showDashboardPage\("tools"\);[\s\S]*?selectToolPanel\("calendarPanel",false\);[\s\S]*?setTeacherCalendarMode\("class-schedule"\)/);
+  assert.match(styles, /\.topbar-class-schedule-toggle\{display:grid/);
+  assert.match(html, /id="teacherCalendarSchoolYearMode"[^>]*>School Year Calendar/);
+  assert.match(html, /id="teacherCalendarClassScheduleMode"[^>]*>Class Schedule/);
+  assert.match(html, /id="teacherCalendarYearView"[^>]*>Year<\/button>/);
+  assert.match(html, /id="teacherScheduleShowSaturday" type="checkbox"/);
+  assert.match(html, /id="teacherSchedulePreviewWeek"[^>]*aria-controls="teacherScheduleYearLessons">Preview Year/);
+  assert.match(html, /id="teacherScheduleYearLessons"[^>]*hidden/);
+  assert.match(html, /id="teacherScheduleClearYearLessons"[^>]*>Clear all saved lessons/);
+  assert.match(html, /id="teacherScheduleCurrentWeek"[^>]*>Current Week/);
+  assert.match(html, /id="teacherScheduleNextWeek"[^>]*>Next Week/);
+  assert.match(html, /class="teacher-schedule-term-filter"[^>]*for="teacherScheduleTerm"/);
+  assert.match(html, /id="teacherScheduleTerm"[^>]*disabled/);
+  assert.doesNotMatch(html, /id="teacherCurriculum(?:Subject|Term|Week|Target|View|Clear|Results)"/);
+  assert.doesNotMatch(html, /class="teacher-curriculum-panel"/);
+  assert.match(html, /class="teacher-schedule-legend" aria-label="Subject color legend"/);
+  assert.match(html, /id="teacherScheduleSyncRegion"[^>]*aria-busy="false"/);
+  assert.match(html, /id="teacherScheduleSyncStatus" role="status" aria-live="polite"/);
+  assert.match(script, /function loadTeacherScheduleSync\(profile,blocks\)/);
+  assert.match(script, /api\("\/api\/teacher-calendar\/schedule-sync"/);
+  assert.match(script, /function loadTeacherScheduleCompetencies\(form,selectedWeek,status,replaceExisting,termFilterOnly\)/);
+  assert.match(script, /term:calendarState\.selectedScheduleTerm\|\|undefined/);
+  assert.match(script, /loadTeacherScheduleCompetencies\(form,week,status,false,true\)/);
+  assert.match(script, /api\("\/api\/teacher-calendar\/competencies"/);
+  assert.match(script, /form\.elements\.week\.addEventListener\("change"/);
+  assert.match(script, /option\.value=entry\.value/);
+  assert.match(script, /control\.value=selectedValue/);
+  assert.match(script, /scheduleSyncRequestSequence/);
+  assert.match(script, /date:calendarDateIso\(new Date\(\)\)/);
+  assert.match(styles, /\.teacher-schedule-sync-item\{/);
+  const modeSwitcher = script.match(/function setTeacherCalendarMode\(mode\)\{([\s\S]*?)\n    \}/);
+  assert.ok(modeSwitcher, "calendar mode switch handler exists");
+  assert.match(modeSwitcher[1], /calendarState\.mode=mode/);
+  assert.match(modeSwitcher[1], /var enteringSchedule=mode==="class-schedule"&&calendarState\.mode!=="class-schedule"/);
+  assert.match(modeSwitcher[1], /if\(enteringSchedule\)calendarState\.currentDate=new Date\(\)/);
+  assert.match(modeSwitcher[1], /renderTeacherClassSchedule\(\)/);
+  assert.doesNotMatch(modeSwitcher[1], /loadTeacherCalendar\(\)/);
+  assert.match(script, /function calendarScheduleWeekOffset\(\)/);
+  assert.match(script, /Math\.max\(-1,Math\.min\(1,offset\)\)\*7/);
+  assert.match(script, /calendarState\.mode==="class-schedule"&&calendarScheduleWeekOffset\(\)<=-1\)return/);
+  assert.match(script, /calendarState\.mode==="class-schedule"&&calendarScheduleWeekOffset\(\)>=1\)return/);
+  assert.match(script, /firstSchoolDate=calendarState\.schoolCalendar&&calendarState\.schoolCalendar\.firstDay/);
+  assert.match(script, /function renderTeacherCalendarYear\(holidaysByDate,schoolActivitiesByDate,tasksByDate\)[\s\S]*?calendarState\.view="month"/);
+  assert.match(script, /function calendarTeacherScheduleBlocks\(profile\)[\s\S]*?profile\.classProgramSubjects[\s\S]*?gradeSection:[\s\S]*?room:/);
+  assert.match(script, /\/\^flag\\s\+raising\(\?:\\s\+ceremony\)\?\$\/i/);
+  assert.match(script, /schedulePeriods\.sort\(function\(left,right\)\{return left\.start-right\.start\}\)/);
+  assert.match(script, /subjectTeacher\.textContent=block\.teacher\+" · "\+block\.startLabel/);
+  assert.match(script, /overlapping class schedule conflict/);
+  assert.match(styles, /\.teacher-schedule-time\{position:sticky;left:0/);
+  assert.match(script, /grid\.style\.gridTemplateColumns="84px repeat\("\+visibleDays\+", minmax\(220px, 1fr\)\)"/);
+  assert.match(script, /grid\.style\.gridAutoRows="minmax\(184px, auto\)"/);
+  assert.match(script, /createTeacherScheduleLessonField\(\s*form,"Week","week"/);
+  assert.match(script, /createTeacherScheduleLessonField\(\s*form,"Day","day"/);
+  assert.match(script, /form,"Week","week",weekValue,false,0,\{min:1,max:12\}/);
+  assert.match(script, /form,"Day","day",dayValue,false,0,\{min:1,max:5\}/);
+  assert.match(script, /control=document\.createElement\("select"\)/);
+  assert.match(script, /option\.textContent=\(name==="week"\?"Week ":"Day "\)\+optionValue/);
+  const lessonFieldSource = script.match(
+    /function createTeacherScheduleLessonField\([\s\S]*?\n    \}\n    function renderTeacherScheduleLessonForm/,
+  );
+  assert.ok(lessonFieldSource, "weekly lesson fields have a renderer");
+  assert.doesNotMatch(lessonFieldSource[0], /teacherScheduleChoice|curriculum details first/);
+  assert.match(script, /curriculumRecordId:form\.dataset\.curriculumRecordId/);
+  assert.doesNotMatch(styles, /\.teacher-curriculum-/);
+  assert.doesNotMatch(script, /control\.disabled=calendarState\.scheduleLessonStatus==="loading"/);
+  assert.match(script, /autosaveTimer=window\.setTimeout\(function\(\)\{[\s\S]*?saveLesson\(true\)[\s\S]*?\},700\)/);
+  assert.match(script, /Edits save automatically\./);
+  assert.match(script, /Retry loading saved details before auto-saving\./);
+  assert.match(script, /Saved lesson details could not be loaded\. Saving may replace existing details\./);
+  assert.match(script, /function createTeacherScheduleCurriculumSelectField\([\s\S]*?control=document\.createElement\("select"\)/);
+  assert.match(script, /form,"Learning Competency","learningCompetency",value,"Choose learning competency"/);
+  assert.match(script, /function createTeacherScheduleTopicField\(form,value\)/);
+  assert.match(script, /createTeacherScheduleTopicField\(form,saved\.lessonTopic\|\|""\)/);
+  assert.match(script, /manualControl\.name="lessonTopicManual"/);
+  assert.match(script, /function teacherScheduleTopicValue\(form\)/);
+  assert.match(script, /setTeacherScheduleTopicManualMode\(form,topics\.length===0,existingTopic\)/);
+  assert.match(script, /lessonTopic:teacherScheduleTopicValue\(form\)/);
+  assert.match(script, /control\.name=name/);
+  assert.match(script, /option\.textContent=entry\.value/);
+  assert.doesNotMatch(script, /createTeacherScheduleLessonField\(\s*form,"Learning Competency"/);
+  assert.doesNotMatch(script, /createTeacherScheduleLessonField\(form,"Lesson\/Topic"/);
+  assert.match(script, /return record\.learning_competency===competency/);
+  assert.match(script, /"Lesson\/Topic","lessonTopic"/);
+  assert.match(script, /"Suggested Performance Task","performanceTask"/);
+  assert.match(script, /api\("\/api\/teacher-calendar\/lessons\?weekStart="/);
+  assert.match(script, /api\("\/api\/teacher-calendar\/lessons\?all=true"\)/);
+  assert.match(script, /api\("\/api\/teacher-calendar\/lessons",\{method:"DELETE"\}\)/);
+  assert.match(script, /function renderTeacherScheduleYearLessons\(lessons\)/);
+  assert.match(styles, /\.teacher-schedule-lesson-form\{display:grid/);
+  assert.match(styles, /\.teacher-schedule-lesson-field input,\.teacher-schedule-lesson-field textarea/);
+  assert.match(styles, /\.teacher-schedule-subject-name\{overflow-wrap:anywhere/);
+  assert.match(styles, /\.teacher-schedule-subject-meta\{overflow-wrap:anywhere/);
+  assert.match(styles, /\.teacher-schedule-subject\.s-math/);
+  assert.match(styles, /\.teacher-schedule-break\{/);
+  assert.match(styles, /\.teacher-schedule-now-marker/);
 });

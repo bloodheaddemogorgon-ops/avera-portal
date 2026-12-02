@@ -8,7 +8,11 @@ const projectRoot = path.join(__dirname, "..");
 const sourceDirectories = ["assets", "desktop", "scripts", "test"];
 const rootJavaScriptFiles = [
   "auth-rate-limiter.js",
+  "curriculum-service.js",
+  "data-backup.js",
   "server.js",
+  "teacher-calendar-store.js",
+  "teacher-schedule-sync.js",
   "who-growth-reference.js",
 ];
 

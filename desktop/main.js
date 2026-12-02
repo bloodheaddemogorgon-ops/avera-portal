@@ -11,6 +11,7 @@ const {
   listDatabaseBackups,
 } = require("./data-protection");
 const { focusOrCreateWindow, loadAndShowWindow } = require("./window-lifecycle");
+const { isTrustedPortalUrl } = require("./trusted-origin");
 
 // Use one stable data folder for accounts and academic records. It is never under
 // the installed application directory, so package replacement cannot erase data.
@@ -44,7 +45,7 @@ async function createPortalWindow() {
     height: 960,
     minWidth: 900,
     minHeight: 640,
-    icon: path.join(__dirname, "..", "icon.ico"),
+    icon: path.join(__dirname, "..", process.platform === "darwin" ? "icon.icns" : "icon.ico"),
     autoHideMenuBar: true,
     show: false,
     backgroundColor: "#f5f7fb",
@@ -60,8 +61,14 @@ async function createPortalWindow() {
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!isTrustedPortalUrl(url, portalUrl)) event.preventDefault();
+  });
+  mainWindow.webContents.on("will-redirect", (event, url) => {
+    if (!isTrustedPortalUrl(url, portalUrl)) event.preventDefault();
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === "about:blank" || url.startsWith(`${portalUrl}/`)) return { action: "allow" };
+    if (url === "about:blank" || isTrustedPortalUrl(url, portalUrl)) return { action: "allow" };
     if (/^https?:\/\//i.test(url)) {
       void shell.openExternal(url).catch((error) => {
         console.error("Could not open the external link:", error);
@@ -189,7 +196,7 @@ function getAutoUpdater() {
 }
 
 function assertTrustedSender(event) {
-  if (!portalUrl || !event.senderFrame.url.startsWith(portalUrl)) {
+  if (!event.senderFrame || !isTrustedPortalUrl(event.senderFrame.url, portalUrl)) {
     throw new Error("This request must come from GraceDesk.");
   }
 }

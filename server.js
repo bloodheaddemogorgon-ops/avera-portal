@@ -22,7 +22,24 @@ const WordExtractor = require("word-extractor");
 const mammoth = require("mammoth");
 const sharp = require("sharp");
 const { createAuthRateLimiter } = require("./auth-rate-limiter");
+const {
+  DataBackupError,
+  createPortableDataBackup,
+  readPortableDataBackup,
+  applyPortableDataBackup,
+  writePortableBackup,
+} = require("./data-backup");
 const { CalendarValidationError, createTeacherCalendarStore } = require("./teacher-calendar-store");
+const {
+  createTeacherScheduleSyncService,
+  ScheduleSyncConfigurationError,
+} = require("./teacher-schedule-sync");
+const {
+  createCurriculumService,
+  CurriculumValidationError,
+  CurriculumNotFoundError,
+  CurriculumUnavailableError,
+} = require("./curriculum-service");
 const DEPED_SCHOOL_CALENDAR = require("./data/calendar/deped-2026-2027.json");
 const { calculateBmiForAge } = require("./who-growth-reference");
 
@@ -80,6 +97,8 @@ const DAILY_LESSON_LOG_TEMPLATE_PATHS = {
 };
 const MAX_SF1_STUDENTS = 1000;
 const MAX_PROFILE_PHOTO_BYTES = 2 * 1024 * 1024;
+const TEACHER_CLASS_PROGRAM_PERIOD_COUNT = 11;
+const TEACHER_CLASS_PROGRAM_SUBJECT_CELL_COUNT = 43;
 const APPEARANCE_THEMES = new Set([
   "system", "light", "dark", "ocean", "sage", "lavender", "rose", "sunset", "amber",
   "forest", "mint", "sky", "indigo", "berry", "coral", "teal", "sand", "midnight",
@@ -92,6 +111,8 @@ const SF9_TEMPLATE_PATH = path.join(__dirname, "SF9.xlsx");
 const GRADE_SHEET_TEMPLATE_PATH = path.join(__dirname, "Grading Sheet.xlsx");
 const ECLASS_TEMPLATE_PATH = path.join(__dirname, "E-CLASS.xlsx");
 const MPS_TEMPLATE_PATH = path.join(__dirname, "MPS TEMPLATE.docx");
+const CLASS_PROGRAM_TEMPLATE_PATH = path.join(__dirname, "CLASS PROGRAM.docx");
+const TEACHER_PROGRAM_TEMPLATE_PATH = path.join(__dirname, "TEACHER'S PROGRAM.docx");
 const SF9_LOGO_INCHES = 1.44;
 const SF9_LOGO_PIXELS = SF9_LOGO_INCHES * 96;
 const SF9_LOGO_BORDER_POINTS = 0.25;
@@ -119,6 +140,406 @@ function replaceWordCellText(cellXml, value) {
   if (replaced) return updated;
   const textRun = `<w:r><w:t xml:space="preserve">${escapedValue}</w:t></w:r>`;
   return updated.replace(/<\/w:p>/, `${textRun}</w:p>`);
+}
+
+function replaceWordCellContent(cellXml, value) {
+  let replacedParagraph = false;
+  const updatedCell = cellXml.replace(/<w:p\b[\s\S]*?<\/w:p>/g, (paragraph) => {
+    if (replacedParagraph) return "";
+    replacedParagraph = true;
+    const openingTag = paragraph.match(/^<w:p\b[^>]*>/)?.[0] || "<w:p>";
+    const paragraphProperties = paragraph.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/)?.[0] || "";
+    const run = paragraph.match(/<w:r\b[^>]*>[\s\S]*?<\/w:r>/)?.[0] || "";
+    const runProperties = run.match(/<w:rPr\b[\s\S]*?<\/w:rPr>/)?.[0] || "";
+    const textRun = `<w:r>${runProperties}<w:t xml:space="preserve">${escapeWordXml(value)}</w:t></w:r>`;
+    return `${openingTag}${paragraphProperties}${textRun}</w:p>`;
+  });
+  if (!replacedParagraph) throw new Error("The class program template contains a cell without a paragraph.");
+  return updatedCell;
+}
+
+function formatTeacherClassProgramWordTime(value) {
+  const [hours, minutes] = value.split(":").map(Number);
+  return {
+    time: `${hours % 12 || 12}:${String(minutes).padStart(2, "0")}`,
+    meridiem: hours < 12 ? "AM" : "PM",
+  };
+}
+
+function formatTeacherClassProgramWordRange(period) {
+  const start = formatTeacherClassProgramWordTime(period.start);
+  const end = formatTeacherClassProgramWordTime(period.end);
+  return start.meridiem === end.meridiem
+    ? `${start.time}-${end.time} ${end.meridiem}`
+    : `${start.time} ${start.meridiem}-${end.time} ${end.meridiem}`;
+}
+
+function decodeWordXmlText(value) {
+  return String(value)
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function getWordParagraphText(paragraph) {
+  return [...paragraph.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
+    .map((match) => decodeWordXmlText(match[1]))
+    .join("");
+}
+
+function replaceWordParagraphRange(paragraph, start, end, replacement) {
+  let offset = 0;
+  let inserted = false;
+  const updated = paragraph.replace(
+    /(<w:t(?:\s[^>]*)?>)([\s\S]*?)(<\/w:t>)/g,
+    (match, openingTag, encodedText, closingTag) => {
+      const text = decodeWordXmlText(encodedText);
+      const nodeStart = offset;
+      const nodeEnd = nodeStart + text.length;
+      offset = nodeEnd;
+      if (nodeEnd <= start || nodeStart >= end) return match;
+      const before = text.slice(0, Math.max(0, start - nodeStart));
+      const after = text.slice(Math.max(0, end - nodeStart));
+      const nextText = before + (inserted ? "" : replacement) + after;
+      inserted = true;
+      return `${openingTag}${escapeWordXml(nextText)}${closingTag}`;
+    },
+  );
+  if (!inserted) throw new Error("The class program template text could not be updated.");
+  return updated;
+}
+
+function replaceWordParagraphText(xml, target, replacement) {
+  let replaced = false;
+  const updated = xml.replace(/<w:p\b[\s\S]*?<\/w:p>/g, (paragraph) => {
+    if (replaced) return paragraph;
+    const text = getWordParagraphText(paragraph);
+    const start = text.indexOf(target);
+    if (start < 0) return paragraph;
+    replaced = true;
+    return replaceWordParagraphRange(paragraph, start, start + target.length, String(replacement ?? ""));
+  });
+  if (!replaced) throw new Error(`The class program template is missing "${target}".`);
+  return updated;
+}
+
+function replaceWordParagraphFieldValue(xml, label, value, nextLabels = []) {
+  let replaced = false;
+  const updated = xml.replace(/<w:p\b[\s\S]*?<\/w:p>/g, (paragraph) => {
+    if (replaced) return paragraph;
+    const text = getWordParagraphText(paragraph);
+    const labelIndex = text.indexOf(label);
+    if (labelIndex < 0) return paragraph;
+    const start = labelIndex + label.length;
+    const end = nextLabels
+      .map((nextLabel) => text.indexOf(nextLabel, start))
+      .filter((index) => index >= 0)
+      .reduce((first, index) => Math.min(first, index), text.length);
+    const currentValue = text.slice(start, end);
+    const leadingWhitespace = /^\s*/.exec(currentValue)?.[0] || "";
+    const trailingWhitespace = !nextLabels.length && currentValue.trim()
+      ? /\s*$/.exec(currentValue)?.[0] || ""
+      : "";
+    replaced = true;
+    return replaceWordParagraphRange(
+      paragraph,
+      start,
+      end,
+      `${leadingWhitespace}${String(value ?? "")}${trailingWhitespace}`,
+    );
+  });
+  if (!replaced) throw new Error(`The class program template is missing "${label}".`);
+  return updated;
+}
+
+function alignWordParagraphFields(xml, fields) {
+  let aligned = false;
+  const updated = xml.replace(/<w:p\b[\s\S]*?<\/w:p>/g, (paragraph) => {
+    if (aligned || fields.some(({ label }) => !getWordParagraphText(paragraph).includes(label))) {
+      return paragraph;
+    }
+    let updatedParagraph = paragraph.replace(/<w:tab\/>/g, "");
+    for (const field of fields) {
+      let inserted = false;
+      updatedParagraph = updatedParagraph.replace(/<w:r\b[\s\S]*?<\/w:r>/g, (run) => {
+        if (inserted) return run;
+        const updatedRun = run.replace(
+          /(<w:t(?:\s[^>]*)?>)([\s\S]*?)(<\/w:t>)/,
+          (match, openingTag, encodedText, closingTag) => {
+            const text = decodeWordXmlText(encodedText);
+            const labelIndex = text.indexOf(field.label);
+            if (labelIndex < 0 || text.slice(0, labelIndex).trim()) return match;
+            inserted = true;
+            return `<w:tab/>${openingTag}${escapeWordXml(text.slice(labelIndex))}${closingTag}`;
+          },
+        );
+        return updatedRun;
+      });
+      if (!inserted) throw new Error(`The program field "${field.label}" could not be aligned.`);
+    }
+    const tabStops = `<w:tabs>${fields
+      .map(({ position }) => `<w:tab w:val="left" w:pos="${position}"/>`)
+      .join("")}</w:tabs>`;
+    updatedParagraph = updatedParagraph.replace(/<w:tabs(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/w:tabs>)/g, "");
+    updatedParagraph = updatedParagraph.replace(
+      /(<w:pPr\b[^>]*>)([\s\S]*?)(<\/w:pPr>)/,
+      (match, openingTag, content, closingTag) => {
+        const paragraphProperties = /<w:rPr\b/.test(content)
+          ? content.replace(/<w:rPr\b/, `${tabStops}<w:rPr`)
+          : `${content}${tabStops}`;
+        return `${openingTag}${paragraphProperties}${closingTag}`;
+      },
+    );
+    aligned = true;
+    return updatedParagraph;
+  });
+  if (!aligned) {
+    throw new Error(`The program fields could not be aligned: ${fields.map(({ label }) => label).join(", ")}.`);
+  }
+  return updated;
+}
+
+function breakWordParagraphBeforeField(xml, label) {
+  let updated = false;
+  const result = xml.replace(/<w:p\b[\s\S]*?<\/w:p>/g, (paragraph) => {
+    if (updated || !getWordParagraphText(paragraph).includes(label)) return paragraph;
+    const updatedParagraph = paragraph.replace(/<w:r\b[\s\S]*?<\/w:r>/g, (run) => {
+      if (updated) return run;
+      return run.replace(
+        /(<w:t(?:\s[^>]*)?>)([\s\S]*?)(<\/w:t>)/,
+        (match, openingTag, encodedText, closingTag) => {
+          const text = decodeWordXmlText(encodedText);
+          const labelIndex = text.indexOf(label);
+          if (labelIndex < 0 || text.slice(0, labelIndex).trim()) return match;
+          updated = true;
+          return `<w:br/>${openingTag}${escapeWordXml(text.slice(labelIndex))}${closingTag}`;
+        },
+      );
+    });
+    return updatedParagraph;
+  });
+  if (!updated) throw new Error(`The program field "${label}" could not be moved to a new line.`);
+  return result;
+}
+
+function teacherClassProgramGradeLabel(value) {
+  const grade = String(value || "").trim();
+  const number = Number(/(?:grade\s*)?(\d+)/i.exec(grade)?.[1]);
+  const romanGrades = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
+  if (Number.isInteger(number) && number > 0 && number < romanGrades.length) {
+    return romanGrades[number];
+  }
+  return grade.replace(/^grade\s*/i, "").toLocaleUpperCase();
+}
+
+function teacherClassProgramDivision(value) {
+  const division = String(value || "").trim();
+  if (!division) return "";
+  return /^schools division\b/i.test(division)
+    ? division.toLocaleUpperCase()
+    : `SCHOOLS DIVISION OF ${division}`.toLocaleUpperCase();
+}
+
+function teacherClassProgramDistrict(value) {
+  const district = String(value || "").trim();
+  if (!district || /\bdistrict$/i.test(district)) return district;
+  return `${district} District`;
+}
+
+async function updateTeacherProgramHeader(archive, profile, programLabel) {
+  const headerFile = archive.file("word/header1.xml");
+  if (!headerFile) throw new Error(`The ${programLabel} template is missing its school header.`);
+  let headerXml = await headerFile.async("string");
+  headerXml = replaceWordParagraphText(headerXml, "Region IX, Zamboanga Peninsula", profile.region);
+  headerXml = replaceWordParagraphText(
+    headerXml,
+    "SCHOOLS DIVISION OF ZAMBOANGA DEL SUR",
+    teacherClassProgramDivision(profile.division),
+  );
+  headerXml = replaceWordParagraphText(headerXml, "Margosatubig District", teacherClassProgramDistrict(profile.district));
+  headerXml = replaceWordParagraphText(
+    headerXml,
+    "BALINTAWAK ELEMENTARY SCHOOL",
+    String(profile.schoolName || "").toLocaleUpperCase(),
+  );
+  headerXml = replaceWordParagraphFieldValue(headerXml, "School ID:", profile.schoolId);
+  archive.file("word/header1.xml", headerXml);
+}
+
+async function createTeacherClassProgramWordDocument(data, profile, students, profilePhoto) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new HttpError(400, "Submit the class program as a list of time periods.");
+  }
+  if (!profile || !Array.isArray(students)) {
+    throw new Error("The teacher profile and class roster are required to export the class program.");
+  }
+  const periods = validateTeacherClassProgram(data.periods, true);
+  const subjectData = validateTeacherClassProgramSubjects(data.subjects, data.customSubjects);
+  if (!subjectData.subjects) {
+    throw new HttpError(400, "The class program subject selections are missing.");
+  }
+  const archive = await JSZip.loadAsync(await fs.readFile(CLASS_PROGRAM_TEMPLATE_PATH));
+  const documentFile = archive.file("word/document.xml");
+  if (!documentFile) throw new Error("The class program template is missing its Word document.");
+  let documentXml = await documentFile.async("string");
+  const gradeLabel = teacherClassProgramGradeLabel(profile.grade);
+  const maleCount = students.filter((student) => String(student.gender || "").toLowerCase() === "male").length;
+  const femaleCount = students.filter((student) => String(student.gender || "").toLowerCase() === "female").length;
+  documentXml = replaceWordParagraphFieldValue(documentXml, "School Year:", profile.schoolYear);
+  documentXml = replaceWordParagraphText(documentXml, "GRADE V CLASS PROGRAM", `GRADE ${gradeLabel} CLASS PROGRAM`);
+  documentXml = replaceWordParagraphFieldValue(
+    documentXml,
+    "Grade Level & Section:",
+    `${gradeLabel}- ${profile.section || ""}`,
+    ["Position:"],
+  );
+  documentXml = replaceWordParagraphFieldValue(documentXml, "Position:", profile.position);
+  documentXml = replaceWordParagraphFieldValue(documentXml, "Name:", profile.name, ["Eligibility:"]);
+  documentXml = replaceWordParagraphFieldValue(documentXml, "Eligibility:", profile.eligibility);
+  documentXml = replaceWordParagraphFieldValue(
+    documentXml,
+    "No. Of Learners: Male:",
+    String(maleCount),
+    [" Female", "Educational Qualification:"],
+  );
+  documentXml = replaceWordParagraphFieldValue(documentXml, " Female", String(femaleCount), ["Educational Qualification:"]);
+  documentXml = replaceWordParagraphFieldValue(
+    documentXml,
+    "Educational Qualification:",
+    profile.educationalQualification,
+  );
+  documentXml = replaceWordParagraphFieldValue(documentXml, "Length of Service:", profile.lengthOfService);
+  documentXml = alignWordParagraphFields(documentXml, [{ label: "Position:", position: 6000 }]);
+  documentXml = alignWordParagraphFields(documentXml, [{ label: "Eligibility:", position: 6000 }]);
+  documentXml = alignWordParagraphFields(documentXml, [{ label: "Educational Qualification:", position: 6000 }]);
+  documentXml = replaceWordParagraphText(documentXml, "TEACHER’S NAME", profile.name);
+  documentXml = replaceWordParagraphText(documentXml, "SCHOOL HEAD’S NAME", profile.schoolHead);
+  documentXml = replaceWordParagraphText(documentXml, "School Head’s Position", profile.schoolHeadPosition);
+  documentXml = replaceWordParagraphText(documentXml, "SUPERVISOR’S NAME", profile.districtSupervisor);
+  await updateTeacherProgramHeader(archive, profile, "class program");
+  const photoBuffer = profilePhoto
+    ? await sharp(profilePhoto.buffer).resize(259, 314, { fit: "cover" }).jpeg({ quality: 90 }).toBuffer()
+    : await sharp({
+      create: { width: 259, height: 314, channels: 3, background: "#ffffff" },
+    }).jpeg().toBuffer();
+  archive.file("word/media/image1.jpg", photoBuffer);
+  const tables = documentXml.match(/<w:tbl\b[\s\S]*?<\/w:tbl>/g) || [];
+  if (tables.length === 0) throw new Error("The class program template does not contain its schedule table.");
+  const rows = tables[0].match(/<w:tr\b[\s\S]*?<\/w:tr>/g) || [];
+  if (rows.length !== TEACHER_CLASS_PROGRAM_PERIOD_COUNT + 1) {
+    throw new Error("The class program template schedule table has an unexpected number of rows.");
+  }
+  const subjectCounts = [1, 5, 5, 1, 5, 5, 1, 5, 5, 5, 5];
+  if (subjectCounts.reduce((total, count) => total + count, 0) !== subjectData.subjects.length) {
+    throw new Error("The class program template schedule does not match the subject selections.");
+  }
+  let subjectIndex = 0;
+  const updatedRows = rows.map((row, rowIndex) => {
+    if (rowIndex === 0) return row;
+    const periodIndex = rowIndex - 1;
+    const period = periods[periodIndex];
+    const subjects = subjectData.subjects.slice(subjectIndex, subjectIndex + subjectCounts[periodIndex]);
+    subjectIndex += subjects.length;
+    const cells = row.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
+    if (periodIndex === 6) {
+      if (cells.length !== 1) {
+        throw new Error("The lunch period in the class program template has an unexpected layout.");
+      }
+      const replacement = replaceWordCellContent(
+        cells[0],
+        `${formatTeacherClassProgramWordRange(period)}  ${subjects[0]}`,
+      );
+      return row.replace(cells[0], () => replacement);
+    }
+    if (cells.length !== subjects.length + 2) {
+      throw new Error(`Period ${periodIndex + 1} in the class program template has an unexpected layout.`);
+    }
+    let cellIndex = 0;
+    const updatedRow = row.replace(/<w:tc\b[\s\S]*?<\/w:tc>/g, (cell) => {
+      const currentIndex = cellIndex++;
+      const value = currentIndex === 0
+        ? formatTeacherClassProgramWordRange(period)
+        : currentIndex === 1
+          ? String(period.minutes)
+          : subjects[currentIndex - 2];
+      return replaceWordCellContent(cell, value);
+    });
+    return updatedRow;
+  });
+  let updatedRowIndex = 0;
+  const updatedScheduleTable = tables[0].replace(/<w:tr\b[\s\S]*?<\/w:tr>/g, () => {
+    const updatedRow = updatedRows[updatedRowIndex];
+    if (typeof updatedRow !== "string") {
+      throw new Error("The class program template schedule could not be updated.");
+    }
+    updatedRowIndex += 1;
+    return updatedRow;
+  });
+  if (updatedRowIndex !== updatedRows.length) {
+    throw new Error("The class program template schedule has an unexpected number of rows.");
+  }
+  documentXml = documentXml.replace(tables[0], () => updatedScheduleTable);
+  archive.file("word/document.xml", documentXml);
+  return archive.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+async function createTeacherProgramWordDocument(profile, students) {
+  if (!profile || !Array.isArray(students)) {
+    throw new Error("The teacher profile and class roster are required to export the teacher's program.");
+  }
+  const archive = await JSZip.loadAsync(await fs.readFile(TEACHER_PROGRAM_TEMPLATE_PATH));
+  const documentFile = archive.file("word/document.xml");
+  if (!documentFile) throw new Error("The teacher's program template is missing its Word document.");
+  let documentXml = await documentFile.async("string");
+  const gradeLabel = teacherClassProgramGradeLabel(profile.grade);
+  const maleCount = students.filter((student) => String(student.gender || "").toLowerCase() === "male").length;
+  const femaleCount = students.filter((student) => String(student.gender || "").toLowerCase() === "female").length;
+  documentXml = replaceWordParagraphText(documentXml, "GRADE V TEACHER", `GRADE ${gradeLabel} TEACHER`);
+  documentXml = replaceWordParagraphText(
+    documentXml,
+    "Grade VI Daily Activities",
+    `Grade ${gradeLabel} Daily Activities`,
+  );
+  documentXml = replaceWordParagraphFieldValue(documentXml, "School Year:", profile.schoolYear);
+  documentXml = replaceWordParagraphFieldValue(
+    documentXml,
+    "Grade Level & Section:",
+    `${gradeLabel}- ${profile.section || ""}`,
+    ["Position:"],
+  );
+  documentXml = replaceWordParagraphFieldValue(documentXml, "Position:", profile.position);
+  documentXml = replaceWordParagraphFieldValue(documentXml, "Name:", profile.name, ["Eligibility:"]);
+  documentXml = replaceWordParagraphFieldValue(documentXml, "Eligibility:", profile.eligibility);
+  documentXml = replaceWordParagraphFieldValue(
+    documentXml,
+    "No. Of Learners: Male:",
+    String(maleCount),
+    [" Female", "Educational Qualification:"],
+  );
+  documentXml = replaceWordParagraphFieldValue(documentXml, " Female", String(femaleCount), [
+    "Educational Qualification:",
+  ]);
+  documentXml = replaceWordParagraphFieldValue(
+    documentXml,
+    "Educational Qualification:",
+    profile.educationalQualification,
+    ["Length of Service:"],
+  );
+  documentXml = replaceWordParagraphFieldValue(documentXml, "Length of Service:", profile.lengthOfService);
+  documentXml = alignWordParagraphFields(documentXml, [{ label: "Position:", position: 6000 }]);
+  documentXml = alignWordParagraphFields(documentXml, [{ label: "Eligibility:", position: 6000 }]);
+  documentXml = alignWordParagraphFields(documentXml, [{ label: "Educational Qualification:", position: 6000 }]);
+  documentXml = breakWordParagraphBeforeField(documentXml, "Length of Service:");
+  documentXml = replaceWordParagraphText(documentXml, "BONN ERVIN F. LUGATIMAN", profile.name);
+  documentXml = replaceWordParagraphText(documentXml, "JIMUEL F. CABULONG", profile.schoolHead);
+  documentXml = replaceWordParagraphText(documentXml, "School Principal-I", profile.schoolHeadPosition);
+  documentXml = replaceWordParagraphText(documentXml, "SARAH A. LUMABO,EdD", profile.districtSupervisor);
+  archive.file("word/document.xml", documentXml);
+
+  await updateTeacherProgramHeader(archive, profile, "teacher's program");
+  return archive.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
 async function createMpsTemplateWordDocument(data) {
@@ -793,6 +1214,12 @@ function sf9ReportSubjectsForGrade(grade, strand = "") {
     - (subjectOrder.get(rightKey) ?? Number.MAX_SAFE_INTEGER));
 }
 
+function sf9GradeLevelText(grade) {
+  const text = String(grade || "").trim();
+  const withoutPrefix = text.replace(/^Grade\b\s*:?\s*/i, "");
+  return withoutPrefix || text;
+}
+
 function generalAverageSubjectsForGrade(grade, strand = "") {
   return gradeSummarySubjectsForGrade(grade, strand).map(([key]) => key);
 }
@@ -1137,14 +1564,103 @@ function getClassSheet(workbook) {
       division: ensureColumn(sheet, headers, "Division"),
       district: ensureColumn(sheet, headers, "District"),
       position: ensureColumn(sheet, headers, "Teacher Position"),
+      eligibility: ensureColumn(sheet, headers, "Teacher Eligibility"),
+      educationalQualification: ensureColumn(sheet, headers, "Educational Qualification"),
+      firstAppointmentDate: ensureColumn(sheet, headers, "Date of First Appointment"),
+      latestAppointmentDate: ensureColumn(sheet, headers, "Date of Latest Appointment"),
+      lengthOfService: ensureColumn(sheet, headers, "Length of Service"),
       schoolHead: ensureColumn(sheet, headers, "School Head"),
       schoolHeadPosition: ensureColumn(sheet, headers, "School Head Position"),
+      districtSupervisor: ensureColumn(sheet, headers, "District Supervisor"),
+      classProgram: ensureColumn(sheet, headers, "Class Program"),
       sectionsHandled: ensureColumn(sheet, headers, "Sections Handled"),
       sectionGrades: ensureColumn(sheet, headers, "Section Grades"),
       subjectsHandled: ensureColumn(sheet, headers, "Subjects Handled"),
       nutritionalBosyMeasurementDate: ensureColumn(sheet, headers, "Nutritional BOSY Measurement Date"),
       nutritionalEosyMeasurementDate: ensureColumn(sheet, headers, "Nutritional EOSY Measurement Date"),
     },
+  };
+}
+
+function validateTeacherClassProgram(periods, requireContinuity = false) {
+  if (!Array.isArray(periods) || periods.length !== TEACHER_CLASS_PROGRAM_PERIOD_COUNT) {
+    throw new HttpError(400, `The class program must contain exactly ${TEACHER_CLASS_PROGRAM_PERIOD_COUNT} time periods.`);
+  }
+  return periods.map((period, index) => {
+    if (!period || typeof period !== "object" || Array.isArray(period)) {
+      throw new HttpError(400, `Enter a start and end time for period ${index + 1}.`);
+    }
+    const { start, end } = period;
+    const timeMinutes = (value) => {
+      if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+      const [hours, minutes] = value.split(":").map(Number);
+      return hours * 60 + minutes;
+    };
+    const startMinutes = timeMinutes(start);
+    const endMinutes = timeMinutes(end);
+    if (startMinutes === null || endMinutes === null) {
+      throw new HttpError(400, `Choose valid start and end times for period ${index + 1}.`);
+    }
+    if (endMinutes <= startMinutes) {
+      throw new HttpError(400, `The end time must be after the start time for period ${index + 1}.`);
+    }
+    if (requireContinuity && index > 0 && start !== periods[index - 1].end) {
+      throw new HttpError(400, `The start time for period ${index + 1} must match the end time of period ${index}.`);
+    }
+    return { start, end, minutes: endMinutes - startMinutes };
+  });
+}
+
+function validateTeacherClassProgramSubjects(subjects, customSubjects) {
+  const cleanCustomSubjects = [];
+  const customSubjectKeys = new Set();
+  if (customSubjects !== undefined && customSubjects !== null) {
+    if (!Array.isArray(customSubjects) || customSubjects.length > 50) {
+      throw new HttpError(400, "The subject/activity list is invalid.");
+    }
+    for (const value of customSubjects) {
+      const label = typeof value === "string" ? value.trim() : "";
+      const key = label.toLowerCase();
+      if (!label || label.length > 120 || customSubjectKeys.has(key)) {
+        throw new HttpError(400, "Custom subjects and activities must be unique names up to 120 characters.");
+      }
+      customSubjectKeys.add(key);
+      cleanCustomSubjects.push(label);
+    }
+  }
+  if (subjects === undefined || subjects === null) {
+    return { subjects: null, customSubjects: cleanCustomSubjects };
+  }
+  if (!Array.isArray(subjects) || subjects.length !== TEACHER_CLASS_PROGRAM_SUBJECT_CELL_COUNT) {
+    throw new HttpError(400, `The class program must contain exactly ${TEACHER_CLASS_PROGRAM_SUBJECT_CELL_COUNT} subject or activity selections.`);
+  }
+  const cleanSubjects = subjects.map((value, index) => {
+    const label = typeof value === "string" ? value.trim() : "";
+    if (!label || label.length > 120) {
+      throw new HttpError(400, `Choose a valid subject or activity for schedule cell ${index + 1}.`);
+    }
+    return label;
+  });
+  return { subjects: cleanSubjects, customSubjects: cleanCustomSubjects };
+}
+
+function parseTeacherClassProgramRecord(value) {
+  const record = typeof value === "string" ? JSON.parse(value) : value;
+  if (Array.isArray(record)) {
+    return {
+      periods: validateTeacherClassProgram(record),
+      subjects: null,
+      customSubjects: [],
+    };
+  }
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    throw new HttpError(400, "The saved class program is invalid.");
+  }
+  const subjectData = validateTeacherClassProgramSubjects(record.subjects, record.customSubjects);
+  return {
+    periods: validateTeacherClassProgram(record.periods),
+    subjects: subjectData.subjects,
+    customSubjects: subjectData.customSubjects,
   };
 }
 
@@ -1958,6 +2474,18 @@ async function readJson(request, maxBytes = 16384) {
   } catch {
     throw new HttpError(400, "Enter valid account information.");
   }
+}
+
+async function readRequestBuffer(request, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > maxBytes) throw new HttpError(413, "The backup file is larger than 512 MB.");
+    chunks.push(chunk);
+  }
+  if (!size) throw new HttpError(400, "Choose a GraceDesk backup file.");
+  return Buffer.concat(chunks, size);
 }
 
 function normalizeTosCompetency(value) {
@@ -3340,12 +3868,28 @@ function parseEClassWorkbook(buffer, selection) {
 
 function createServer(options = {}) {
   const databasePath = options.databasePath || DATABASE_PATH;
+  const calendarDatabasePath = options.calendarDatabasePath || `${databasePath}.calendar.sqlite`;
   const calendarStore = createTeacherCalendarStore({
-    databasePath: options.calendarDatabasePath || `${databasePath}.calendar.sqlite`,
+    databasePath: calendarDatabasePath,
     fetchImpl: options.calendarFetch,
+  });
+  const curriculumDatabaseCandidates = [
+    path.join(__dirname, "grade5_all_subjects.sqlite"),
+    path.join(__dirname, "Grade 5 all-subjects SQLite database.sqlite"),
+  ];
+  const curriculumDatabasePath = options.curriculumDatabasePath
+    || process.env.CURRICULUM_DATABASE_PATH
+    || curriculumDatabaseCandidates.find((candidate) => fileSystem.existsSync(candidate))
+    || curriculumDatabaseCandidates[0];
+  const curriculumService = createCurriculumService({ databasePath: curriculumDatabasePath });
+  const schoolCalendar = options.schoolCalendar || DEPED_SCHOOL_CALENDAR;
+  const teacherScheduleSyncService = createTeacherScheduleSyncService({
+    curriculumService,
+    calendar: schoolCalendar,
   });
   const migrationWorkbookPath = options.migrationWorkbookPath || MIGRATION_WORKBOOK_PATH;
   const generatedReportsDirectory = options.generatedReportsDirectory || GENERATED_REPORTS_DIRECTORY;
+  const backupDirectory = options.backupDirectory || path.join(path.dirname(databasePath), "backups");
   const appearancePreferencesPath = options.appearancePreferencesPath || null;
   const logFilePath = options.logFilePath || null;
   const tlsKeyPath = options.tlsKeyPath || process.env.PORTAL_TLS_KEY || null;
@@ -3376,6 +3920,60 @@ function createServer(options = {}) {
   let database = null;
   let databaseInitialization = null;
   let appearanceTheme = null;
+  let dataRestoreInProgress = false;
+  let activeRequestCount = 0;
+  let restoreDrainResolve = null;
+
+  async function createCurrentDataBackup(browserStorage) {
+    return serializeWorkbook(async () => {
+      await readDatabaseWorkbook();
+      return createPortableDataBackup({
+        database,
+        databasePath,
+        calendarDatabasePath,
+        profilePhotoDirectory,
+        schoolLogoDirectory,
+        appearancePreferencesPath,
+        browserStorage,
+      });
+    });
+  }
+
+  async function restoreCurrentDataBackup(archiveBuffer) {
+    const backupData = await readPortableDataBackup(archiveBuffer);
+    dataRestoreInProgress = true;
+    try {
+      if (activeRequestCount > 1) {
+        await new Promise((resolve) => {
+          restoreDrainResolve = resolve;
+        });
+      }
+      await workbookQueue;
+      database?.close();
+      database = null;
+      databaseInitialization = null;
+      await applyPortableDataBackup(backupData, {
+        databasePath,
+        calendarDatabasePath,
+        profilePhotoDirectory,
+        schoolLogoDirectory,
+        appearancePreferencesPath,
+      });
+      appearanceTheme = null;
+      await initializeDatabase();
+      await readDatabaseWorkbook();
+      sessions.clear();
+      return backupData.browserStorage;
+    } catch (error) {
+      if (!database) {
+        databaseInitialization = null;
+        await initializeDatabase();
+      }
+      throw error;
+    } finally {
+      dataRestoreInProgress = false;
+    }
+  }
 
   async function getAppearanceTheme() {
     if (!appearancePreferencesPath) return appearanceTheme;
@@ -7428,7 +8026,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     sheet.getCell("I17").value = studentData.age;
     sheet.getCell("K17").value = studentData.gender;
     sheet.getCell("C18").value = studentData.lrn;
-    sheet.getCell("I18").value = teacherProfile.grade;
+    sheet.getCell("I18").value = sf9GradeLevelText(teacherProfile.grade);
     sheet.getCell("K18").value = teacherProfile.section || "";
     sheet.getCell("B27").value = teacherProfile.schoolHead || "";
     sheet.getCell("H27").value = teacherProfile.name;
@@ -9502,6 +10100,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       datesByColumn.set(column, expectedDate);
     }
 
+    const noClassColumns = new Set([...datesByColumn.keys()].filter((column) =>
+      /^no class(?:\s*[–-]\s*.*)?$/i.test(cellText(sheet.getCell(10, column).note))));
     const records = [];
     const namesSeen = new Set();
     for (const rowNumber of SF2_STUDENT_ROWS) {
@@ -9532,11 +10132,14 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           }
           continue;
         }
-        const status = SF2_STATUS_BY_MARK.get(rawMark);
+        const status = noClassColumns.has(column)
+          ? "No Class"
+          : SF2_STATUS_BY_MARK.get(rawMark)
+            ?? (/^no class\s+[–-]\s+.+$/i.test(rawMark) ? "No Class" : undefined);
         if (status === undefined) {
           throw new HttpError(
             400,
-            `Unsupported SF2 mark "${rawMark}" in row ${rowNumber}, column ${column}. Use blank, -, CC, T, E, NC, or N/A for a locked learner.`,
+            `Unsupported SF2 mark "${rawMark}" in row ${rowNumber}, column ${column}. Use blank, -, CC, T, E, NC, No Class – [reason], or N/A for a locked learner.`,
           );
         }
         attendance.push({
@@ -9713,6 +10316,23 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     return { startDate, endDate };
   }
 
+  async function getNonWorkingHolidays(from, to) {
+    const holidaysByDate = new Map();
+    const firstYear = Number(from.slice(0, 4));
+    const lastYear = Number(to.slice(0, 4));
+    for (let year = firstYear; year <= lastYear; year += 1) {
+      const bundle = await calendarStore.getHolidays(year);
+      for (const holiday of bundle.holidays) {
+        if (!holiday.isNonWorking || holiday.date < from || holiday.date > to) continue;
+        const existing = holidaysByDate.get(holiday.date);
+        if (!existing || (holiday.kind === "official" && existing.kind !== "official")) {
+          holidaysByDate.set(holiday.date, holiday);
+        }
+      }
+    }
+    return holidaysByDate;
+  }
+
   function validateAttendanceMonthInSchoolYear(month, schoolYear) {
     if (month < schoolYear.startDate.slice(0, 7) || month > schoolYear.endDate.slice(0, 7)) {
       throw new HttpError(
@@ -9727,6 +10347,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     const schoolYear = await getAttendanceSchoolYear(session);
     validateAttendanceMonthInSchoolYear(month, schoolYear);
     const dates = attendanceSchoolDays(month, schoolYear);
+    const nonWorkingHolidays = await getNonWorkingHolidays(`${month}-01`, `${month}-31`);
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
       const { sheet: studentSheet, columns: studentColumns } = getStudentSheet(workbook);
@@ -9745,6 +10366,12 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       }));
       const noClassDates = new Set();
       const noClassReasons = {};
+      for (const [date, holiday] of nonWorkingHolidays) {
+        if (dates.includes(date)) {
+          noClassDates.add(date);
+          noClassReasons[date] = holiday.title;
+        }
+      }
       const calendar = getAttendanceCalendarSheet(workbook);
       for (let rowNumber = 2; rowNumber <= calendar.sheet.rowCount; rowNumber += 1) {
         const row = calendar.sheet.getRow(rowNumber);
@@ -9756,11 +10383,16 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           const date = attendanceDateText(row.getCell(calendar.columns.date).value);
           if (dates.includes(date)) {
             noClassDates.add(date);
-            noClassReasons[date] = cellText(row.getCell(calendar.columns.reason).value);
+            const reason = cellText(row.getCell(calendar.columns.reason).value).trim();
+            if (reason) noClassReasons[date] = reason;
           }
         }
       }
       const studentsById = new Map(students.map((student) => [student.id, student]));
+      const statusEvents = monthlyAttendanceStatusEvents(workbook, session, studentsById.keys());
+      for (const student of students) {
+        student.statusEvents = statusEvents.get(student.id) || [];
+      }
       const sheet = workbook.getWorksheet("Attendance Records");
       if (sheet) {
         const { columns } = getAttendanceSheet(workbook);
@@ -9780,10 +10412,17 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           }
         }
       }
+      for (const student of students) {
+        dates.forEach((date, index) => {
+          if (noClassDates.has(date)) {
+            student.attendance[index] = "";
+            student.reasons[index] = "";
+          }
+        });
+      }
       const notesSheet = workbook.getWorksheet("Attendance Monthly Notes");
       if (notesSheet) {
         const { columns } = getAttendanceNotesSheet(workbook);
-        const statusEvents = monthlyAttendanceStatusEvents(workbook, session, studentsById.keys());
         for (let rowNumber = 2; rowNumber <= notesSheet.rowCount; rowNumber += 1) {
           const row = notesSheet.getRow(rowNumber);
           if (
@@ -9817,12 +10456,32 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           });
         }
       }
-      return { month, dates, statuses: ATTENDANCE_STATUSES, noClassDates: [...noClassDates], noClassReasons, students };
+      const attendanceHolidays = [...nonWorkingHolidays].map(([date, holiday]) => ({
+        date,
+        title: holiday.title,
+        kind: holiday.kind,
+      })).filter((holiday) => dates.includes(holiday.date));
+      return {
+        month,
+        dates,
+        statuses: ATTENDANCE_STATUSES,
+        noClassDates: [...noClassDates],
+        noClassReasons,
+        nonWorkingHolidays: attendanceHolidays,
+        nationalHolidays: attendanceHolidays
+          .filter((holiday) => holiday.kind === "official")
+          .map(({ date, title }) => ({ date, title })),
+        localHolidays: attendanceHolidays
+          .filter((holiday) => holiday.kind === "local")
+          .map(({ date, title }) => ({ date, title })),
+        students,
+      };
     });
   }
 
   async function getAttendanceSummary(session) {
     const schoolYear = await getAttendanceSchoolYear(session);
+    const nonWorkingHolidays = await getNonWorkingHolidays(schoolYear.startDate, schoolYear.endDate);
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
       const { sheet: studentSheet, columns: studentColumns } = getStudentSheet(workbook);
@@ -9837,6 +10496,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       const studentsById = new Map(students.map((student) => [student.id, student]));
       const statusEvents = monthlyAttendanceStatusEvents(workbook, session, studentsById.keys());
       const noClassDates = new Set();
+      for (const date of nonWorkingHolidays.keys()) noClassDates.add(date);
       const calendar = getAttendanceCalendarSheet(workbook);
       for (let rowNumber = 2; rowNumber <= calendar.sheet.rowCount; rowNumber += 1) {
         const row = calendar.sheet.getRow(rowNumber);
@@ -9915,6 +10575,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     const schoolYear = await getAttendanceSchoolYear(session);
     validateAttendanceMonthInSchoolYear(month, schoolYear);
     const dates = attendanceSchoolDays(month, schoolYear);
+    const nonWorkingHolidays = await getNonWorkingHolidays(`${month}-01`, `${month}-31`);
     if (data.noClassDates !== undefined && !Array.isArray(data.noClassDates)) {
       throw new HttpError(400, "Choose valid dates to mark as Holiday/No Class.");
     }
@@ -10041,7 +10702,12 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           if (dates.includes(date)) existingNoClassDates.add(date);
         }
       }
-      const noClassDates = requestedNoClassDates || existingNoClassDates;
+      const manualNoClassDates = new Set(requestedNoClassDates || existingNoClassDates);
+      for (const date of nonWorkingHolidays.keys()) manualNoClassDates.delete(date);
+      const noClassDates = new Set(manualNoClassDates);
+      for (const date of nonWorkingHolidays.keys()) {
+        if (dates.includes(date)) noClassDates.add(date);
+      }
       for (const date of noClassDates) {
         const dayIndex = dates.indexOf(date);
         if ([...recordsByStudentId.values()].some((record) =>
@@ -10062,7 +10728,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       }
       const calendarRowsToDelete = [];
       for (const [date, row] of calendarRowsByDate) {
-        if (noClassDates.has(date)) {
+        if (manualNoClassDates.has(date)) {
           row.getCell(calendar.columns.dayType).value = "Holiday/No Class";
           if (requestedNoClassReasons) {
             row.getCell(calendar.columns.reason).value = requestedNoClassReasons.get(date) || "";
@@ -10072,7 +10738,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           calendarRowsToDelete.push(row.number);
         }
       }
-      for (const date of noClassDates) {
+      for (const date of manualNoClassDates) {
         if (calendarRowsByDate.has(date)) continue;
         writeRow(calendar.sheet, [calendar.columns.id], {
           [calendar.columns.id]: `AC${crypto.randomBytes(6).toString("hex").toUpperCase()}`,
@@ -10229,6 +10895,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     const month = validateAttendanceMonth(monthValue);
     const schoolYear = await getAttendanceSchoolYear(session);
     validateAttendanceMonthInSchoolYear(month, schoolYear);
+    const nonWorkingHolidays = await getNonWorkingHolidays(`${month}-01`, `${month}-31`);
     const importedRecords = await parseSF2Upload(buffer, month, schoolYear);
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
@@ -10316,7 +10983,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
 
       const importedStudentIds = new Set(matchedRecords.map(({ student }) => student.id));
       const calendar = getAttendanceCalendarSheet(workbook);
-      const noClassDates = new Set();
+      const noClassDates = new Set(nonWorkingHolidays.keys());
       for (let rowNumber = 2; rowNumber <= calendar.sheet.rowCount; rowNumber += 1) {
         const row = calendar.sheet.getRow(rowNumber);
         if (
@@ -10529,7 +11196,9 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     const weekdayDates = attendance.dates;
     const classDayCount = weekdayDates.filter((date) =>
       !attendance.noClassDates.includes(date)).length;
-    sheet.getCell("AQ9").value = classDayCount;
+    const instructionalDaysCell = sheet.getCell("AQ9");
+    instructionalDaysCell.value = classDayCount;
+    if (instructionalDaysCell.note) instructionalDaysCell.note = instructionalDaysCell.note;
     sheet.getCell("AJ117").value = { formula: "AQ9", result: classDayCount };
     sheet.getCell("AJ118").value = { formula: "AQ9", result: classDayCount };
     for (let column = SF2_FIRST_DAY_COLUMN; column <= SF2_LAST_DAY_COLUMN; column += 1) {
@@ -10537,12 +11206,20 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       sheet.getCell(11, column).value = null;
     }
     const dateColumns = new Map();
+    const nonWorkingHolidayNames = new Map(
+      attendance.nonWorkingHolidays.map((holiday) => [holiday.date, holiday.title]),
+    );
     weekdayDates.forEach((date, index) => {
       const column = SF2_FIRST_DAY_COLUMN + index;
       const day = Number(date.slice(-2));
       const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
       sheet.getCell(10, column).value = day;
       sheet.getCell(11, column).value = SF2_WEEKDAY_NAMES[(weekday + 6) % 7];
+      const holidayTitle = nonWorkingHolidayNames.get(date);
+      const noClassReason = cellText(attendance.noClassReasons[date]).trim() || holidayTitle;
+      if (attendance.noClassDates.includes(date)) {
+        sheet.getCell(10, column).note = noClassReason ? `No Class – ${noClassReason}` : "No Class";
+      }
       dateColumns.set(date, column);
     });
     for (const rowNumber of SF2_STUDENT_ROWS) {
@@ -10586,10 +11263,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       for (const date of weekdayDates) {
         const dayIndex = weekdayIndices.get(date);
         const cell = row.getCell(dateColumns.get(date));
-        if (attendance.noClassDates.includes(date)) {
-          cell.value = "NC";
-          continue;
-        }
+        if (attendance.noClassDates.includes(date)) continue;
         if (student.lockedDates.includes(date)) {
           cell.value = "N/A";
           continue;
@@ -10608,6 +11282,34 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         remarks += `${SF2_STATUS_DATE_MARKER}${student.statusDate}]`;
       }
       row.getCell(SF2_REMARKS_COLUMN).value = remarks || null;
+    }
+
+    for (const date of attendance.noClassDates) {
+      const column = dateColumns.get(date);
+      if (column === undefined) continue;
+      const reason = cellText(attendance.noClassReasons[date]).trim();
+      const label = reason ? reason.toUpperCase() : "NO CLASS";
+      const note = reason ? `No Class – ${reason}` : "No Class";
+      for (const [students, firstRow] of [
+        [maleStudents, SF2_FIRST_MALE_STUDENT_ROW],
+        [femaleStudents, SF2_FIRST_FEMALE_STUDENT_ROW],
+      ]) {
+        if (!students.length) continue;
+        const lastRow = firstRow + students.length - 1;
+        const cell = sheet.getCell(firstRow, column);
+        const bottomBorder = sheet.getCell(lastRow, column).border.bottom;
+        if (lastRow > firstRow) sheet.mergeCells(firstRow, column, lastRow, column);
+        cell.value = label;
+        cell.note = note;
+        cell.alignment = {
+          ...cell.alignment,
+          horizontal: "center",
+          vertical: "middle",
+          textRotation: 90,
+          wrapText: true,
+        };
+        if (bottomBorder) cell.border = { ...cell.border, bottom: bottomBorder };
+      }
     }
 
     const studentRowsByNumber = new Map(outputRows.map(({ student, rowNumber }) => [rowNumber, student]));
@@ -10806,14 +11508,34 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     };
   }
 
+  function getAttendanceNoClassEntry(workbook, session, date) {
+    const calendar = getAttendanceCalendarSheet(workbook);
+    for (let rowNumber = 2; rowNumber <= calendar.sheet.rowCount; rowNumber += 1) {
+      const row = calendar.sheet.getRow(rowNumber);
+      if (
+        cellText(row.getCell(calendar.columns.classId).value) === session.classId
+        && cellText(row.getCell(calendar.columns.teacherUserId).value) === session.userId
+        && attendanceDateText(row.getCell(calendar.columns.date).value) === date
+        && cellText(row.getCell(calendar.columns.dayType).value) === "Holiday/No Class"
+      ) {
+        return { reason: cellText(row.getCell(calendar.columns.reason).value).trim() };
+      }
+    }
+    return null;
+  }
+
   async function getAttendance(session, attendanceDate) {
     const date = validateAttendanceDate(attendanceDate);
     const schoolYear = await getAttendanceSchoolYear(session);
     if (!attendanceSchoolDays(date.slice(0, 7), schoolYear).includes(date)) {
       throw new HttpError(400, "Attendance can only be recorded on school days within the configured school year.");
     }
+    const nonWorkingHoliday = (await getNonWorkingHolidays(date, date)).get(date);
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
+      const noClassEntry = getAttendanceNoClassEntry(workbook, session, date);
+      const isNoClass = Boolean(nonWorkingHoliday || noClassEntry);
+      const noClassReason = noClassEntry?.reason || nonWorkingHoliday?.title || "No Class";
       const { sheet: studentSheet, columns: studentColumns } = getStudentSheet(workbook);
       const students = getOwnedStudents(studentSheet, studentColumns, session).map((student) => ({
         id: student.id,
@@ -10824,7 +11546,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       const studentsById = new Map(students.map((student) => [student.id, student]));
       const statusEvents = monthlyAttendanceStatusEvents(workbook, session, studentsById.keys());
       const attendanceSheet = workbook.getWorksheet("Attendance Records");
-      if (attendanceSheet) {
+      if (attendanceSheet && !isNoClass) {
         const { columns } = getAttendanceSheet(workbook);
         for (let rowNumber = 2; rowNumber <= attendanceSheet.rowCount; rowNumber += 1) {
           const row = attendanceSheet.getRow(rowNumber);
@@ -10840,7 +11562,9 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           }
         }
       }
-      return { date, statuses: ATTENDANCE_STATUSES, students };
+      return isNoClass
+        ? { date, statuses: ATTENDANCE_STATUSES, noClass: true, noClassReason, students }
+        : { date, statuses: ATTENDANCE_STATUSES, students };
     });
   }
 
@@ -10850,6 +11574,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     if (!attendanceSchoolDays(date.slice(0, 7), schoolYear).includes(date)) {
       throw new HttpError(400, "Attendance can only be recorded on school days within the configured school year.");
     }
+    const nonWorkingHoliday = (await getNonWorkingHolidays(date, date)).get(date);
     if (!Array.isArray(data.records)) {
       throw new HttpError(400, "Submit an attendance status for every student.");
     }
@@ -10877,6 +11602,14 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
 
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
+      const noClassEntry = getAttendanceNoClassEntry(workbook, session, date);
+      if (nonWorkingHoliday || noClassEntry) {
+        const reason = noClassEntry?.reason || nonWorkingHoliday?.title;
+        const message = reason
+          ? `${date} is No Class – ${reason}. Attendance is locked.`
+          : `${date} is marked Holiday/No Class. Attendance is locked.`;
+        throw new HttpError(400, message);
+      }
       const { sheet: studentSheet, columns: studentColumns } = getStudentSheet(workbook);
       const students = getOwnedStudents(studentSheet, studentColumns, session);
       if (recordsByStudentId.size !== students.length
@@ -10888,18 +11621,6 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         isAttendanceDateLocked(statusEvents.get(student.id) || [], date));
       if (lockedStudent) {
         throw new HttpError(400, `${lockedStudent.name}'s attendance is locked for ${date} because the learner is marked NLS or Transferred Out.`);
-      }
-      const calendar = getAttendanceCalendarSheet(workbook);
-      for (let rowNumber = 2; rowNumber <= calendar.sheet.rowCount; rowNumber += 1) {
-        const row = calendar.sheet.getRow(rowNumber);
-        if (
-          cellText(row.getCell(calendar.columns.classId).value) === session.classId
-          && cellText(row.getCell(calendar.columns.teacherUserId).value) === session.userId
-          && attendanceDateText(row.getCell(calendar.columns.date).value) === date
-          && cellText(row.getCell(calendar.columns.dayType).value) === "Holiday/No Class"
-        ) {
-          throw new HttpError(400, `${date} is marked Holiday/No Class. Attendance is locked.`);
-        }
       }
       const { sheet, columns } = getAttendanceSheet(workbook);
       const rowsByStudentId = new Map();
@@ -10978,6 +11699,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         classRow.getCell(classColumns.subjectsHandled).value,
         advisorySection,
       );
+      const savedClassProgram = cellText(classRow.getCell(classColumns.classProgram).value);
+      const classProgramRecord = savedClassProgram ? parseTeacherClassProgramRecord(savedClassProgram) : null;
       const [hasPhoto, hasSchoolLogo] = await Promise.all([
         teacherPhotoExists(session.userId),
         teacherSchoolLogoExists(session.userId),
@@ -11006,10 +11729,51 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         division: cellText(classRow.getCell(classColumns.division).value),
         district: cellText(classRow.getCell(classColumns.district).value),
         position: cellText(classRow.getCell(classColumns.position).value),
+        eligibility: cellText(classRow.getCell(classColumns.eligibility).value),
+        educationalQualification: cellText(classRow.getCell(classColumns.educationalQualification).value),
+        firstAppointmentDate: cellText(classRow.getCell(classColumns.firstAppointmentDate).value),
+        latestAppointmentDate: cellText(classRow.getCell(classColumns.latestAppointmentDate).value),
+        lengthOfService: cellText(classRow.getCell(classColumns.lengthOfService).value),
         schoolHead: cellText(classRow.getCell(classColumns.schoolHead).value),
         schoolHeadPosition: cellText(classRow.getCell(classColumns.schoolHeadPosition).value),
+        districtSupervisor: cellText(classRow.getCell(classColumns.districtSupervisor).value),
+        classProgram: classProgramRecord ? classProgramRecord.periods : null,
+        classProgramSubjects: classProgramRecord ? classProgramRecord.subjects : null,
+        classProgramCustomSubjects: classProgramRecord ? classProgramRecord.customSubjects : [],
         hasPhoto,
         hasSchoolLogo,
+      };
+    });
+  }
+
+  async function saveTeacherClassProgram(session, data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new HttpError(400, "Submit the class program as a list of time periods.");
+    }
+    const classProgram = validateTeacherClassProgram(data.periods, true);
+    return serializeWorkbook(async () => {
+      const workbook = await readDatabaseWorkbook();
+      const { sheet, columns } = getClassSheet(workbook);
+      const classRow = findTeacherClassRow(sheet, columns, session);
+      if (!classRow) throw new HttpError(404, "The teacher's classroom could not be found.");
+      const savedClassProgram = cellText(classRow.getCell(columns.classProgram).value);
+      const previousRecord = savedClassProgram
+        ? parseTeacherClassProgramRecord(savedClassProgram)
+        : { subjects: null, customSubjects: [] };
+      const subjectData = data.subjects === undefined && data.customSubjects === undefined
+        ? { subjects: previousRecord.subjects, customSubjects: previousRecord.customSubjects }
+        : validateTeacherClassProgramSubjects(data.subjects, data.customSubjects);
+      const classProgramRecord = {
+        periods: classProgram.map(({ start, end }) => ({ start, end })),
+        subjects: subjectData.subjects,
+        customSubjects: subjectData.customSubjects,
+      };
+      classRow.getCell(columns.classProgram).value = JSON.stringify(classProgramRecord);
+      await saveDatabaseWorkbook(workbook);
+      return {
+        classProgram,
+        classProgramSubjects: subjectData.subjects,
+        classProgramCustomSubjects: subjectData.customSubjects,
       };
     });
   }
@@ -11074,8 +11838,14 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       ["division", "Division", 100],
       ["district", "District", 100],
       ["position", "Position", 120],
+      ["eligibility", "Eligibility", 120],
+      ["educationalQualification", "Educational Qualification", 200],
+      ["firstAppointmentDate", "Date of First Appointment", 10],
+      ["latestAppointmentDate", "Date of Latest Appointment", 10],
+      ["lengthOfService", "Length of Service", 50],
       ["schoolHead", "School Head", 120],
       ["schoolHeadPosition", "School Head Position", 120],
+      ["districtSupervisor", "District Supervisor", 120],
     ];
     const suppliedProfileFields = new Map();
     for (const [key, label, maxLength] of profileFields) {
@@ -11101,6 +11871,19 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           || Number.isNaN(Date.parse(endOfSchoolYear))
           || new Date(endOfSchoolYear).toISOString().slice(0, 10) !== endOfSchoolYear)) {
         throw new HttpError(400, "Enter a valid end of school year.");
+      }
+    }
+    for (const [key, label] of [
+      ["firstAppointmentDate", "first appointment"],
+      ["latestAppointmentDate", "latest appointment"],
+    ]) {
+      if (!suppliedProfileFields.has(key)) continue;
+      const appointmentDate = suppliedProfileFields.get(key);
+      if (appointmentDate
+        && (!/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)
+          || Number.isNaN(Date.parse(appointmentDate))
+          || new Date(appointmentDate).toISOString().slice(0, 10) !== appointmentDate)) {
+        throw new HttpError(400, `Enter a valid date of ${label}.`);
       }
     }
     const suppliedLists = new Map();
@@ -11384,8 +12167,14 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         division: cellText(classRow.getCell(classColumns.division).value),
         district: cellText(classRow.getCell(classColumns.district).value),
         position: cellText(classRow.getCell(classColumns.position).value),
+        eligibility: cellText(classRow.getCell(classColumns.eligibility).value),
+        educationalQualification: cellText(classRow.getCell(classColumns.educationalQualification).value),
+        firstAppointmentDate: cellText(classRow.getCell(classColumns.firstAppointmentDate).value),
+        latestAppointmentDate: cellText(classRow.getCell(classColumns.latestAppointmentDate).value),
+        lengthOfService: cellText(classRow.getCell(classColumns.lengthOfService).value),
         schoolHead: cellText(classRow.getCell(classColumns.schoolHead).value),
         schoolHeadPosition: cellText(classRow.getCell(classColumns.schoolHeadPosition).value),
+        districtSupervisor: cellText(classRow.getCell(classColumns.districtSupervisor).value),
       };
     });
   }
@@ -11617,8 +12406,17 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
   }
 
   const requestHandler = async (request, response) => {
+    activeRequestCount += 1;
     try {
       const url = new URL(request.url, "http://localhost");
+      if (dataRestoreInProgress) {
+        throw new HttpError(
+          url.pathname === "/api/data/backup/restore" ? 409 : 503,
+          url.pathname === "/api/data/backup/restore"
+            ? "A data restore is already in progress."
+            : "Portal data is being restored. Try again shortly.",
+        );
+      }
       if (url.pathname === "/admin" || url.pathname === "/admin.html"
         || url.pathname.startsWith("/api/admin/")) {
         sendJson(response, 404, { error: "Not found." });
@@ -11763,6 +12561,30 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         }
         await saveAppearanceTheme(theme);
         sendJson(response, 200, { theme });
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/data/backup/export") {
+        requireTeacherSession(request);
+        const { browserStorage } = await readJson(request, 8 * 1024 * 1024 + 64 * 1024);
+        const archive = await createCurrentDataBackup(browserStorage);
+        const filename = `GraceDesk-Backup-${new Date().toISOString().slice(0, 10)}.zip`;
+        response.writeHead(200, {
+          "Content-Type": "application/zip",
+          "Content-Length": archive.length,
+          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        response.end(archive);
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/data/backup/restore") {
+        requireTeacherSession(request);
+        const archive = await readRequestBuffer(request, 512 * 1024 * 1024);
+        const browserStorage = await restoreCurrentDataBackup(archive);
+        sendJson(response, 200, { restored: true, browserStorage });
         return;
       }
 
@@ -12000,6 +12822,55 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         return;
       }
 
+      if (url.pathname.startsWith("/api/curriculum/") || url.pathname === "/api/curriculum") {
+        requireTeacherSession(request);
+        if (request.method !== "GET") throw new HttpError(405, "Method not allowed.");
+        try {
+          if (url.pathname === "/api/curriculum/subjects") {
+            sendJson(response, 200, curriculumService.listSubjects());
+            return;
+          }
+          if (url.pathname === "/api/curriculum/terms") {
+            sendJson(response, 200, curriculumService.listTerms(
+              url.searchParams.get("subject") || "",
+            ));
+            return;
+          }
+          if (url.pathname === "/api/curriculum/weeks") {
+            sendJson(response, 200, curriculumService.listWeeks(
+              url.searchParams.get("subject") || "",
+              url.searchParams.get("term") || "",
+            ));
+            return;
+          }
+          if (url.pathname === "/api/curriculum") {
+            sendJson(response, 200, curriculumService.getCurriculum(
+              url.searchParams.get("subject") || "",
+              url.searchParams.get("term") || "",
+              url.searchParams.get("week") || "",
+            ));
+            return;
+          }
+          if (url.pathname === "/api/curriculum/search") {
+            sendJson(response, 200, curriculumService.search(url.searchParams.get("q") || ""));
+            return;
+          }
+        } catch (error) {
+          if (error instanceof CurriculumValidationError) {
+            throw new HttpError(400, error.message);
+          }
+          if (error instanceof CurriculumNotFoundError) {
+            throw new HttpError(404, error.message);
+          }
+          if (error instanceof CurriculumUnavailableError) {
+            console.error("Curriculum database request failed:", error.cause || error);
+            throw new HttpError(503, "Curriculum data is temporarily unavailable.");
+          }
+          throw error;
+        }
+        throw new HttpError(404, "Page not found.");
+      }
+
       if (url.pathname === "/api/teacher-calendar/holidays" && request.method === "GET") {
         requireTeacherSession(request);
         const year = Number(url.searchParams.get("year"));
@@ -12015,7 +12886,68 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       if (url.pathname === "/api/teacher-calendar/school-year") {
         requireTeacherSession(request);
         if (request.method !== "GET") throw new HttpError(405, "Method not allowed.");
-        sendJson(response, 200, DEPED_SCHOOL_CALENDAR);
+        sendJson(response, 200, schoolCalendar);
+        return;
+      }
+
+      if (url.pathname === "/api/teacher-calendar/schedule-sync") {
+        const session = requireTeacherSession(request);
+        if (request.method !== "POST") throw new HttpError(405, "Method not allowed.");
+        const syncInput = await readJson(request);
+        if (!syncInput || typeof syncInput !== "object" || Array.isArray(syncInput)) {
+          throw new HttpError(400, "Provide the current date, grade level, and Class Program subjects.");
+        }
+        let schoolYearRange;
+        try {
+          schoolYearRange = teacherScheduleSyncService.getSchoolYearRange();
+        } catch (error) {
+          if (!(error instanceof ScheduleSyncConfigurationError)) throw error;
+          sendJson(response, 200, {
+            status: "configuration-error",
+            message: error.message,
+            items: [],
+            conflicts: [],
+            skipped_subjects: [],
+          });
+          return;
+        }
+        const holidayYears = [];
+        for (let year = Number(schoolYearRange.firstDay.slice(0, 4));
+          year <= Number(schoolYearRange.lastDay.slice(0, 4)); year += 1) {
+          holidayYears.push(year);
+        }
+        const [holidayBundles, events] = await Promise.all([
+          Promise.all(holidayYears.map((year) => calendarStore.getHolidays(year))),
+          calendarStore.listTasks(session.userId, schoolYearRange.firstDay, schoolYearRange.lastDay),
+        ]);
+        sendJson(response, 200, teacherScheduleSyncService.synchronize({
+          ...syncInput,
+          holidays: holidayBundles.flatMap((bundle) => bundle.holidays),
+          events,
+        }));
+        return;
+      }
+
+      if (url.pathname === "/api/teacher-calendar/competencies") {
+        requireTeacherSession(request);
+        if (request.method !== "POST") throw new HttpError(405, "Method not allowed.");
+        const competencyInput = await readJson(request);
+        if (!competencyInput || typeof competencyInput !== "object" || Array.isArray(competencyInput)) {
+          throw new HttpError(400, "Provide the current date, grade level, subject, and selected week.");
+        }
+        try {
+          sendJson(response, 200, teacherScheduleSyncService.getCompetencies(competencyInput));
+        } catch (error) {
+          if (error instanceof CurriculumNotFoundError) {
+            sendJson(response, 200, {
+              status: "empty",
+              message: "No curriculum competencies are available for this subject, term, and week.",
+              records: [],
+            });
+            return;
+          }
+          throw error;
+        }
         return;
       }
 
@@ -12039,6 +12971,70 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           }
         } catch (error) {
           if (error instanceof CalendarValidationError) throw new HttpError(400, error.message);
+          throw error;
+        }
+        throw new HttpError(405, "Method not allowed.");
+      }
+
+      if (url.pathname === "/api/teacher-calendar/lessons") {
+        const session = requireTeacherSession(request);
+        try {
+          if (request.method === "GET") {
+            const lessons = url.searchParams.get("all") === "true"
+              ? await calendarStore.listAllLessons(session.userId)
+              : await calendarStore.listLessons(
+                session.userId,
+                url.searchParams.get("weekStart") || "",
+              );
+            sendJson(response, 200, lessons);
+            return;
+          }
+          if (request.method === "DELETE") {
+            sendJson(response, 200, {
+              deleted: await calendarStore.deleteAllLessons(session.userId),
+            });
+            return;
+          }
+          if (request.method === "PUT") {
+            const lessonDetails = await readJson(request);
+            if (lessonDetails && typeof lessonDetails === "object" && !Array.isArray(lessonDetails)
+              && lessonDetails.curriculumRecordId !== undefined
+              && lessonDetails.curriculumRecordId !== null
+              && lessonDetails.curriculumRecordId !== "") {
+              if (typeof lessonDetails.curriculumSubject !== "string"
+                || typeof lessonDetails.curriculumTerm !== "string"
+                || (typeof lessonDetails.curriculumWeek !== "string"
+                  && typeof lessonDetails.curriculumWeek !== "number")) {
+                throw new CurriculumValidationError(
+                  "Provide the curriculum subject, term, and week for the selected record.",
+                );
+              }
+              const curriculumRecords = curriculumService.getCurriculum(
+                lessonDetails.curriculumSubject,
+                lessonDetails.curriculumTerm,
+                String(lessonDetails.curriculumWeek),
+              );
+              const recordId = Number(lessonDetails.curriculumRecordId);
+              if (!curriculumRecords.some((record) => record.id === recordId)) {
+                throw new CurriculumValidationError(
+                  "The selected curriculum record does not match its subject, term, and week.",
+                );
+              }
+            }
+            sendJson(response, 200, await calendarStore.saveLesson(
+              session.userId,
+              lessonDetails,
+            ));
+            return;
+          }
+        } catch (error) {
+          if (error instanceof CalendarValidationError) throw new HttpError(400, error.message);
+          if (error instanceof CurriculumValidationError) throw new HttpError(400, error.message);
+          if (error instanceof CurriculumNotFoundError) throw new HttpError(404, error.message);
+          if (error instanceof CurriculumUnavailableError) {
+            console.error("Curriculum database request failed:", error.cause || error);
+            throw new HttpError(503, "Curriculum data is temporarily unavailable.");
+          }
           throw error;
         }
         throw new HttpError(405, "Method not allowed.");
@@ -12087,6 +13083,51 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       if (request.method === "PUT" && url.pathname === "/api/teacher/profile") {
         const session = requireTeacherSession(request);
         sendJson(response, 200, await updateTeacherProfile(session, await readJson(request)));
+        return;
+      }
+
+      if (request.method === "PUT" && url.pathname === "/api/teacher/profile/class-program") {
+        const session = requireTeacherSession(request);
+        sendJson(response, 200, await saveTeacherClassProgram(session, await readJson(request)));
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/teacher/profile/class-program/export") {
+        const session = requireTeacherSession(request);
+        const data = await readJson(request, 65536);
+        const programType = data?.programType === undefined ? "class" : data.programType;
+        if (programType !== "class" && programType !== "teacher") {
+          throw new HttpError(400, "Choose either the class program or the teacher's program.");
+        }
+        const profile = await getTeacherProfile(session);
+        const filenamePart = (value, fallback) => String(value || fallback)
+          .replace(/[^A-Za-z0-9 _-]+/g, "")
+          .trim()
+          .replace(/\s+/g, " ")
+          .slice(0, 100) || fallback;
+        const grade = filenamePart(profile.grade, "Grade");
+        const section = filenamePart(profile.section, "Section");
+        const schoolYear = filenamePart(profile.schoolYear, "School_Year");
+        const isClassProgram = programType === "class";
+        let buffer;
+        if (isClassProgram) {
+          const roster = await listStudents(session);
+          const profilePhoto = profile.hasPhoto ? await findTeacherPhoto(session.userId) : null;
+          buffer = await createTeacherClassProgramWordDocument(data, profile, roster.students, profilePhoto);
+        } else {
+          const roster = await listStudents(session);
+          buffer = await createTeacherProgramWordDocument(profile, roster.students);
+        }
+        const filename = isClassProgram
+          ? `${grade}-${section}_Class Program_${schoolYear}.docx`
+          : `${grade}-TEACHER'S PROGRAM_${schoolYear}.docx`;
+        response.writeHead(200, {
+          "Content-Type": MPS_DOCUMENT_CONTENT_TYPE,
+          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        response.end(buffer);
         return;
       }
 
@@ -12730,6 +13771,10 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         sendJson(response, error.status, { error: error.message });
         return;
       }
+      if (error instanceof DataBackupError) {
+        sendJson(response, error.status, { error: error.message });
+        return;
+      }
       if (error instanceof URIError) {
         sendJson(response, 400, { error: "The request path contains invalid encoding." });
         return;
@@ -12740,6 +13785,13 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         error: `The portal request could not be completed. Check the local server log and provide reference ${referenceId} to support.`,
         referenceId,
       });
+    } finally {
+      activeRequestCount -= 1;
+      if (restoreDrainResolve && activeRequestCount <= 1) {
+        const resolve = restoreDrainResolve;
+        restoreDrainResolve = null;
+        resolve();
+      }
     }
   };
   const server = tlsKeyPath

@@ -1,5 +1,18 @@
 # GraceDesk Changelog
 
+## v1.0.71
+
+### Highlights
+- Added an editable Class Program in Teacher Profile with downloadable class and teacher programs.
+- Added a curriculum-aware weekly Class Schedule with lesson planning and calendar synchronization.
+- Added portable single-file data backup and restore, including portal records, calendar data, profile images, appearance preferences, and browser storage.
+
+### Reliability and privacy
+- Validate portable backup archives before restoring and require teacher authentication for transfer operations.
+- Clarified that portable backups contain private school records and should be kept secure.
+
+---
+
 ## v1.0.69
 
 ### Highlights

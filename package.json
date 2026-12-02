@@ -1,6 +1,6 @@
 {
   "name": "grade5-class-portal",
-  "version": "1.0.69",
+  "version": "1.0.71",
   "private": true,
   "description": "Grade 5 Class Portal desktop application",
   "main": "desktop/main.js",
@@ -21,6 +21,8 @@
     "dist:win": "electron-builder --win nsis --publish never",
     "dist:win:x64": "electron-builder --win nsis --x64 --publish never",
     "dist:win:ia32": "electron-builder --win nsis --ia32 --config.publish.channel=latest-ia32 --publish never",
+    "dist:mac": "electron-builder --mac dmg zip --arm64 --publish never",
+    "dist:mac:x64": "electron-builder --mac dmg zip --x64 --publish never",
     "release": "node scripts/release.js",
     "check": "node scripts/check.js",
     "typecheck": "tsc --noEmit",
@@ -37,7 +39,7 @@
     "jspdf": "^4.2.1",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.0",
-    "next": "^16.4.3",
+    "next": "^16.4.6",
     "pdfjs-dist": "5.4.394",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -50,7 +52,7 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "electron": "^39.0.0",
+    "electron": "^45.5.0",
     "electron-builder": "^26.0.12",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2"
@@ -77,6 +79,7 @@
       "!node_modules/next/dist/docs/**",
       "!release/**",
       "!release-private/**",
+      "!.release-worktree-*/**",
       "!assets/portal.backup.css",
       "!SF1.xls",
       "!SF10.xlsx",
@@ -113,6 +116,12 @@
     "win": {
       "icon": "icon.ico",
       "target": "nsis"
+    },
+    "mac": {
+      "icon": "icon.icns",
+      "category": "public.app-category.education",
+      "target": ["dmg", "zip"],
+      "artifactName": "GraceDesk-${version}-${arch}.${ext}"
     },
     "nsis": {
       "artifactName": "GraceDesk-Setup-${version}-${arch}.${ext}",

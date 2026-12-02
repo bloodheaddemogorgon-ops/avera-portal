@@ -16,6 +16,7 @@ const { jsPDF } = require("jspdf");
 const { SaxesParser } = require("saxes");
 const XLSX = require("@e965/xlsx");
 const sharp = require("sharp");
+const { DatabaseSync } = require("node:sqlite");
 const { createAuthRateLimiter } = require("../auth-rate-limiter");
 const {
   createServer,
@@ -1148,6 +1149,11 @@ test("portal frontend serves its extracted assets and the local jsPDF browser bu
     );
   }
 
+  assert.equal(
+    (await fetch(`http://127.0.0.1:${frontend.address().port}/class-program-template.docx`)).status,
+    404,
+  );
+
   const response = await fetch(
     `http://127.0.0.1:${frontend.address().port}/assets/jspdf.umd.min.js`,
   );
@@ -1807,8 +1813,9 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Replaced GraceDesk app icons with the refreshed G mark across web and Windows.",
-      "Centered the logo and added soft rounded edges for compact displays.",
+      "Added an editable Class Program to Teacher Profile with downloadable class and teacher programs.",
+      "Added a curriculum-aware Class Schedule with lesson planning and calendar synchronization.",
+      "Added one-file backup download and restore for transferring portal data between devices.",
     ],
   );
 });
@@ -2396,6 +2403,53 @@ test("section selection is applied across learner lists and summaries", async ()
   assert.match(portalPage, /handledSections=result\.sectionsHandled;[\s\S]*?populateSectionControls\(activeStudentSection\)/);
   assert.match(portalPage, /button\.textContent=studentSectionLocked\?"Change Section":"Apply Section"/);
   assert.match(portalPage, /activeStudentSection=pendingStudentSection;[\s\S]*?studentSectionLocked=true/);
+  assert.match(portalPage, /studentSectionPreferenceKey\(user\)[\s\S]*?gradePortalStudentSection:/);
+  assert.match(portalPage, /savedStudentSection\|\|"__all__"[\s\S]*?studentSectionLocked=Boolean\(savedStudentSection\)/);
+  assert.match(portalPage, /if\(!canKeep\)\{[\s\S]*?studentSectionLocked=false;[\s\S]*?studentSectionPreferenceSaved=false;/);
+  assert.match(portalPage, /persistActiveStudentSection\(\);[\s\S]*?studentSectionPreferenceSaved=true/);
+  const sectionPreferenceKeySource = portalPage.match(
+    /function studentSectionPreferenceKey\(user\)\{[\s\S]*?\n  \}/,
+  );
+  assert.ok(sectionPreferenceKeySource, "account and class section preference key exists");
+  const sectionPreferenceKey = vm.runInNewContext(`(${sectionPreferenceKeySource[0]})`, {
+    encodeURIComponent,
+  });
+  assert.equal(
+    sectionPreferenceKey({ id: "teacher 1", role: "teacher", activeClassId: "class/A" }),
+    "gradePortalStudentSection:teacher%201:class%2FA",
+  );
+  assert.equal(
+    sectionPreferenceKey({ id: "admin 1", isAdmin: true, activeClassId: "class B" }),
+    "gradePortalStudentSection:admin%201:class%20B",
+  );
+  assert.equal(sectionPreferenceKey({ id: "parent 1", role: "parent" }), "");
+  const sectionPreferenceReadSource = portalPage.match(
+    /function readStudentSectionPreference\(user\)\{[\s\S]*?\n  \}/,
+  );
+  const sectionPreferenceWriteSource = portalPage.match(
+    /function persistActiveStudentSection\(\)\{[\s\S]*?\n  \}/,
+  );
+  assert.ok(sectionPreferenceReadSource, "saved section can be restored");
+  assert.ok(sectionPreferenceWriteSource, "applied section can be persisted");
+  const preferenceValues = new Map();
+  const preferenceStorage = {
+    getItem: (key) => preferenceValues.has(key) ? preferenceValues.get(key) : null,
+    setItem: (key, value) => preferenceValues.set(key, String(value)),
+  };
+  const preferenceUser = { id: "teacher-1", role: "teacher", activeClassId: "class-1" };
+  const readSectionPreference = vm.runInNewContext(`(${sectionPreferenceReadSource[0]})`, {
+    studentSectionPreferenceKey: sectionPreferenceKey,
+    window: { localStorage: preferenceStorage },
+  });
+  const writeSectionPreference = vm.runInNewContext(`(${sectionPreferenceWriteSource[0]})`, {
+    studentSectionPreferenceKey: sectionPreferenceKey,
+    window: { localStorage: preferenceStorage },
+    currentUser: preferenceUser,
+    activeStudentSection: "Section B",
+  });
+  assert.equal(readSectionPreference(preferenceUser), "");
+  writeSectionPreference();
+  assert.equal(readSectionPreference(preferenceUser), "Section B");
   assert.match(portalPage, /function renderReadingProgress\(result\)\{[\s\S]*?filterStudentsForActiveSection\(result\.students\)/);
   assert.match(portalPage, /function renderRmaReport\(\)\{[\s\S]*?filterStudentsForActiveSection\(rmaData\.students\)/);
   assert.match(portalPage, /function renderPhilIriClassReport\(\)\{[\s\S]*?filterStudentsForActiveSection\(philIriData\.students\)/);
@@ -2740,21 +2794,381 @@ test("teacher profile section renames require the current password and preserve 
   assert.equal(savedEClassRecords.getRow(2).getCell(6).value, "Rizal");
 });
 
+test("teacher class program saves editable times and derives each period duration", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "teacher-class-program-"));
+  const databasePath = path.join(directory, "database.sqlite");
+  const migrationWorkbookPath = path.join(directory, "migration.xlsx");
+  await createEmptyTestWorkbook(migrationWorkbookPath);
+  const server = createServer({ databasePath, migrationWorkbookPath });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(async () => {
+    if (server.listening) {
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const registration = await fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "Program Teacher",
+      email: "program.teacher@example.com",
+      password: "secure-pass-123",
+      role: "teacher",
+      extra: "Program Room",
+      grade: "Grade 5",
+    }),
+  });
+  assert.equal(registration.status, 201);
+  const cookie = registration.headers.get("set-cookie").split(";")[0];
+  const defaultPeriods = [
+    ["07:30", "07:45"], ["07:45", "08:45"], ["08:45", "09:45"],
+    ["09:45", "10:00"], ["10:00", "11:00"], ["11:00", "12:00"],
+    ["12:00", "13:00"], ["13:00", "14:00"], ["14:00", "15:00"],
+    ["15:00", "16:00"], ["16:00", "16:30"],
+  ].map(([start, end]) => ({ start, end }));
+  const saveProgram = (periods, subjects = {}) => fetch(`${baseUrl}/api/teacher/profile/class-program`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ periods, ...subjects }),
+  });
+
+  const invalidPeriods = defaultPeriods.map((period) => ({ ...period }));
+  invalidPeriods[0] = { start: "07:30", end: "07:30" };
+  const invalidSave = await saveProgram(invalidPeriods);
+  assert.equal(invalidSave.status, 400);
+  assert.match((await invalidSave.json()).error, /end time must be after the start time/i);
+
+  const discontinuousPeriods = defaultPeriods.map((period) => ({ ...period }));
+  discontinuousPeriods[1].start = "07:50";
+  const discontinuousSave = await saveProgram(discontinuousPeriods);
+  assert.equal(discontinuousSave.status, 400);
+  assert.match((await discontinuousSave.json()).error, /start time for period 2 must match the end time of period 1/i);
+
+  const updatedPeriods = defaultPeriods.map((period) => ({ ...period }));
+  updatedPeriods[0] = { start: "07:30", end: "07:50" };
+  updatedPeriods[1].start = "07:50";
+  updatedPeriods[3] = { start: "09:45", end: "10:10" };
+  updatedPeriods[4].start = "10:10";
+  const subjectSelections = Array(43).fill("HGP");
+  subjectSelections[0] = "Robotics";
+  const duplicateCustomSave = await saveProgram(updatedPeriods, {
+    subjects: subjectSelections,
+    customSubjects: ["Robotics", "robotics"],
+  });
+  assert.equal(duplicateCustomSave.status, 400);
+  assert.match((await duplicateCustomSave.json()).error, /custom subjects and activities must be unique/i);
+
+  const saveResponse = await saveProgram(updatedPeriods, {
+    subjects: subjectSelections,
+    customSubjects: ["Robotics"],
+  });
+  assert.equal(saveResponse.status, 200, await saveResponse.clone().text());
+  const savedProgram = await saveResponse.json();
+  assert.equal(savedProgram.classProgram[0].minutes, 20);
+  assert.equal(savedProgram.classProgram[3].minutes, 25);
+  assert.deepEqual(savedProgram.classProgramSubjects, subjectSelections);
+  assert.deepEqual(savedProgram.classProgramCustomSubjects, ["Robotics"]);
+
+  const profileResponse = await fetch(`${baseUrl}/api/teacher/profile`, { headers: { Cookie: cookie } });
+  assert.equal(profileResponse.status, 200);
+  const profile = await profileResponse.json();
+  assert.deepEqual(profile.classProgram, savedProgram.classProgram);
+  assert.deepEqual(profile.classProgramSubjects, subjectSelections);
+  assert.deepEqual(profile.classProgramCustomSubjects, ["Robotics"]);
+
+  const unauthenticatedExport = await fetch(
+    `${baseUrl}/api/teacher/profile/class-program/export`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ periods: updatedPeriods, subjects: subjectSelections }),
+    },
+  );
+  assert.equal(unauthenticatedExport.status, 401);
+
+  const schoolYearUpdate = await fetch(`${baseUrl}/api/teacher/profile`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      name: "Program Teacher",
+      email: "program.teacher@example.com",
+      classroomNumber: "Program Room",
+      schoolYear: "2026-2027",
+      schoolName: "Sample Elementary School",
+      schoolId: "123456",
+      region: "Region IX",
+      division: "Zamboanga del Sur",
+      district: "Margosatubig",
+      position: "Class Adviser",
+      eligibility: "LET Passer",
+      educationalQualification: "BSEd Major in English",
+      firstAppointmentDate: "2018-06-04",
+      latestAppointmentDate: "2023-08-15",
+      lengthOfService: "8 Years",
+      schoolHead: "School Head Name",
+      schoolHeadPosition: "Principal II",
+      districtSupervisor: "District Supervisor Name",
+    }),
+  });
+  assert.equal(schoolYearUpdate.status, 200, await schoolYearUpdate.clone().text());
+  const updatedProfileResponse = await fetch(`${baseUrl}/api/teacher/profile`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(updatedProfileResponse.status, 200);
+  const profileForFilename = await updatedProfileResponse.json();
+  assert.equal(profileForFilename.eligibility, "LET Passer");
+  assert.equal(profileForFilename.educationalQualification, "BSEd Major in English");
+  assert.equal(profileForFilename.firstAppointmentDate, "2018-06-04");
+  assert.equal(profileForFilename.latestAppointmentDate, "2023-08-15");
+  assert.equal(profileForFilename.lengthOfService, "8 Years");
+  assert.equal(profileForFilename.districtSupervisor, "District Supervisor Name");
+
+  const invalidAppointmentDateResponse = await fetch(`${baseUrl}/api/teacher/profile`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      name: "Program Teacher",
+      email: "program.teacher@example.com",
+      classroomNumber: "Program Room",
+      firstAppointmentDate: "2023-02-29",
+    }),
+  });
+  assert.equal(invalidAppointmentDateResponse.status, 400);
+  assert.match((await invalidAppointmentDateResponse.json()).error, /valid date of first appointment/i);
+
+  const profilePhotoBuffer = await sharp({
+    create: { width: 259, height: 314, channels: 3, background: "#1a5c9c" },
+  }).png().toBuffer();
+  const profilePhotoResponse = await fetch(`${baseUrl}/api/teacher/profile/photo`, {
+    method: "PUT",
+    headers: { "Content-Type": "image/png", Cookie: cookie },
+    body: profilePhotoBuffer,
+  });
+  assert.equal(profilePhotoResponse.status, 200);
+
+  for (const student of [
+    { firstName: "Male", lastName: "Learner", gender: "Male", lrn: "123456789011" },
+    { firstName: "Female", lastName: "Learner", gender: "Female", lrn: "123456789013" },
+  ]) {
+    const addStudentResponse = await fetch(`${baseUrl}/api/students`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        ...student,
+        birthdate: "2016-01-15",
+        section: profileForFilename.section,
+      }),
+    });
+    assert.equal(addStudentResponse.status, 201, await addStudentResponse.clone().text());
+  }
+
+  const exportSubjects = subjectSelections.slice();
+  exportSubjects[0] = "Robotics & Makers";
+  const exportResponse = await fetch(`${baseUrl}/api/teacher/profile/class-program/export`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      programType: "class",
+      periods: updatedPeriods,
+      subjects: exportSubjects,
+      customSubjects: ["Robotics & Makers"],
+    }),
+  });
+  assert.equal(exportResponse.status, 200, await exportResponse.clone().text());
+  assert.match(
+    exportResponse.headers.get("content-type"),
+    /^application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document/,
+  );
+  assert.equal(
+    exportResponse.headers.get("content-disposition"),
+    `attachment; filename="${profileForFilename.grade}-${profileForFilename.section || "Section"}_Class Program_2026-2027.docx"`,
+  );
+  const outputArchive = await JSZip.loadAsync(Buffer.from(await exportResponse.arrayBuffer()));
+  const outputDocument = await outputArchive.file("word/document.xml").async("string");
+  new SaxesParser().write(outputDocument).close();
+  const outputDocumentText = [...outputDocument.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
+    .map((match) => match[1]
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, "\"")
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, "&"))
+    .join("");
+  const outputHeader = await outputArchive.file("word/header1.xml").async("string");
+  assert.match(outputHeader, /Region IX/);
+  assert.match(outputHeader, /SCHOOLS DIVISION OF ZAMBOANGA DEL SUR/);
+  assert.match(outputHeader, /Margosatubig District/);
+  assert.match(outputHeader, /SAMPLE ELEMENTARY SCHOOL/);
+  assert.match(outputHeader, /123456/);
+  assert.match(outputDocumentText, /School Year:\s*2026-2027/);
+  assert.match(outputDocumentText, /Grade Level & Section:\s*V-\s*.+Position:/);
+  assert.match(outputDocumentText, /Eligibility:\s*LET Passer/);
+  assert.match(outputDocumentText, /Male:\s*1\s+Female\s*1/);
+  assert.match(outputDocumentText, /Educational Qualification:\s*BSEd Major in English/);
+  assert.match(outputDocumentText, /Length of Service:\s*8 Years/);
+  assert.match(outputDocumentText, /Program Teacher/);
+  assert.match(outputDocumentText, /Principal II/);
+  assert.match(outputDocumentText, /Class Adviser/);
+  assert.match(outputDocumentText, /School Head Name/);
+  assert.match(outputDocumentText, /District Supervisor Name/);
+  assert.equal((outputDocument.match(/<w:tabs><w:tab w:val="left" w:pos="6000"\/><\/w:tabs>/g) || []).length, 3);
+  const outputPhoto = await outputArchive.file("word/media/image1.jpg").async("nodebuffer");
+  const outputPhotoMetadata = await sharp(outputPhoto).metadata();
+  assert.deepEqual([outputPhotoMetadata.width, outputPhotoMetadata.height], [259, 314]);
+  const outputPhotoStats = await sharp(outputPhoto).stats();
+  assert.ok(outputPhotoStats.channels[2].mean > outputPhotoStats.channels[0].mean);
+  const outputTables = outputDocument.match(/<w:tbl\b[\s\S]*?<\/w:tbl>/g) || [];
+  const outputRows = outputTables[0].match(/<w:tr\b[\s\S]*?<\/w:tr>/g) || [];
+  const firstScheduleCells = outputRows[1].match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
+  assert.equal(outputRows.length, 12);
+  assert.match(firstScheduleCells[0], /<w:t[^>]*>7:30-7:50 AM<\/w:t>/);
+  assert.match(firstScheduleCells[1], /<w:t[^>]*>20<\/w:t>/);
+  assert.match(firstScheduleCells[2], /<w:t[^>]*>Robotics &amp; Makers<\/w:t>/);
+  assert.match(outputDocument, /GRADE V CLASS PROGRAM/);
+
+  const teacherProgramResponse = await fetch(`${baseUrl}/api/teacher/profile/class-program/export`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ programType: "teacher" }),
+  });
+  assert.equal(teacherProgramResponse.status, 200, await teacherProgramResponse.clone().text());
+  assert.equal(
+    teacherProgramResponse.headers.get("content-disposition"),
+    `attachment; filename="${profileForFilename.grade}-TEACHER'S PROGRAM_2026-2027.docx"`,
+  );
+  const teacherProgramArchive = await JSZip.loadAsync(Buffer.from(await teacherProgramResponse.arrayBuffer()));
+  const teacherProgramDocument = await teacherProgramArchive.file("word/document.xml").async("string");
+  new SaxesParser().write(teacherProgramDocument).close();
+  const teacherProgramText = [...teacherProgramDocument.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
+    .map((match) => match[1]
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, "\"")
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, "&"))
+    .join("");
+  const teacherProgramHeader = await teacherProgramArchive.file("word/header1.xml").async("string");
+  assert.match(teacherProgramText, /GRADE V TEACHER’s PROGRAM/);
+  assert.match(teacherProgramText, /School Year:\s*2026-2027/);
+  assert.match(teacherProgramText, /Grade Level & Section:\s*V-\s*.+Position:\s*Class Adviser/);
+  assert.match(teacherProgramText, /Name:\s*Program Teacher\s*Eligibility:\s*LET Passer/);
+  assert.match(teacherProgramText, /Male:\s*1\s+Female\s*1/);
+  assert.match(teacherProgramText, /Educational Qualification:\s*BSEd Major in English/);
+  assert.match(teacherProgramText, /Length of Service:\s*8 Years/);
+  assert.match(teacherProgramText, /Grade V Daily Activities/);
+  assert.match(teacherProgramText, /Program Teacher/);
+  assert.match(teacherProgramText, /School Head Name/);
+  assert.match(teacherProgramText, /Principal II/);
+  assert.match(teacherProgramText, /District Supervisor Name/);
+  assert.match(teacherProgramHeader, /Region IX/);
+  assert.match(teacherProgramHeader, /SCHOOLS DIVISION OF ZAMBOANGA DEL SUR/);
+  assert.match(teacherProgramHeader, /Margosatubig District/);
+  assert.match(teacherProgramHeader, /SAMPLE ELEMENTARY SCHOOL/);
+  assert.match(teacherProgramHeader, /123456/);
+  assert.equal((teacherProgramDocument.match(/<w:tabs><w:tab w:val="left" w:pos="6000"\/><\/w:tabs>/g) || []).length, 3);
+  assert.match(teacherProgramDocument, /<w:br\/>[\s\S]*?<w:t[^>]*>Length of Service:/);
+
+  const invalidProgramTypeResponse = await fetch(`${baseUrl}/api/teacher/profile/class-program/export`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ programType: "unknown" }),
+  });
+  assert.equal(invalidProgramTypeResponse.status, 400);
+
+  const secondRegistration = await fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "Other Program Teacher",
+      email: "other.program.teacher@example.com",
+      password: "secure-pass-456",
+      role: "teacher",
+      extra: "Other Program Room",
+      grade: "Grade 5",
+    }),
+  });
+  assert.equal(secondRegistration.status, 201);
+  const secondCookie = secondRegistration.headers.get("set-cookie").split(";")[0];
+  const secondProfileResponse = await fetch(`${baseUrl}/api/teacher/profile`, {
+    headers: { Cookie: secondCookie },
+  });
+  assert.equal(secondProfileResponse.status, 200);
+  const secondProfile = await secondProfileResponse.json();
+  assert.equal(secondProfile.classProgram, null);
+  assert.equal(secondProfile.classProgramSubjects, null);
+});
+
 test("teacher profile marks the assigned advisory grade and section as read-only", async () => {
   const portalPage = await readPortalPageSource();
+  const portalStyles = await fs.readFile(path.join(__dirname, "..", "assets", "portal.css"), "utf8");
   const serverSource = await fs.readFile(path.join(__dirname, "..", "server.js"), "utf8");
 
   assert.match(portalPage, /id="teacherProfileTabs" role="tablist"/);
-  assert.match(portalPage, /id="teacherProfileBasicTab"[^>]*>BASIC INFO<\/button>/);
-  assert.match(portalPage, /id="teacherProfileSchoolTab"[^>]*>SCHOOL INFO<\/button>/);
+  assert.match(portalPage, /id="teacherProfileBasicTab"[^>]*>BASIC INFO<\/button>\s*<button class="teacher-profile-tab" id="teacherProfileSchoolTab"[^>]*>SCHOOL INFO<\/button>\s*<button class="teacher-profile-tab" id="teacherProfileClassProgramTab"[^>]*aria-selected="true"[^>]*aria-controls="teacherProfileClassProgramPanel"[^>]*tabindex="0">CLASS PROGRAM<\/button>/);
   assert.doesNotMatch(portalPage, /teacherProfileBackgroundTab|teacherProfileSalnTab|pdsWorkbook|pdsSheetTable/);
   assert.match(portalPage, /id="teacherProfileBasicPanel" role="tabpanel"[\s\S]*?id="teacherProfileName"/);
   assert.match(portalPage, /id="teacherProfileSchoolPanel" role="tabpanel"[\s\S]*?id="teacherProfileSchoolName"/);
+  assert.match(portalPage, /<div class="teacher-profile-tab-panel" id="teacherProfileClassProgramPanel" role="tabpanel" aria-labelledby="teacherProfileClassProgramTab" tabindex="0">/);
+  assert.match(portalPage, /<table class="class-program-table" aria-label="Class program">[\s\S]*<tbody>[\s\S]*<\/tbody>[\s\S]*<\/table>/);
+  assert.match(portalPage, /No\. of Minut es/);
+  assert.match(portalPage, /id="classProgramStart0"[^>]*type="time"[^>]*value="07:30"/);
+  assert.match(portalPage, /id="classProgramStartDisplay1"[^>]*disabled/);
+  assert.match(portalPage, /id="classProgramStart1"[^>]*disabled/);
+  assert.match(portalPage, /id="classProgramEnd6"[^>]*type="time"[^>]*value="13:00"/);
+  assert.match(portalPage, /id="classProgramEndDisplay1"[^>]*disabled/);
+  assert.match(portalPage, /id="classProgramEnd1"[^>]*disabled/);
+  assert.match(portalPage, /id="classProgramEndDisplay0" class="class-program-time-display" type="button"[^>]*>07:45 AM<\/button>/);
+  assert.match(portalPage, /id="classProgramMinutes0" class="class-program-minutes" type="number" value="15"[^>]*required/);
+  assert.equal((portalPage.match(/class="class-program-subject-cell"/g) || []).length, 43);
+  assert.equal((portalPage.match(/data-subject="Filipino">Filipino<\/td>/g) || []).length, 4);
+  const normalizeSubjectSource = portalPage.match(
+    /function normalizeTeacherClassProgramSubject\(value\)\{[\s\S]*?\n  \}/,
+  );
+  assert.ok(normalizeSubjectSource, "saved class-program subjects have a normalizer");
+  const normalizeSubject = vm.runInNewContext(`(${normalizeSubjectSource[0]})`);
+  assert.equal(normalizeSubject("FILIPINO 5 (Grace Mae E. Malalis)"), "Filipino");
+  assert.match(portalPage, /id="classProgramSubjectDialog"[^>]*aria-labelledby="classProgramSubjectDialogTitle"/);
+  assert.match(portalPage, /id="saveTeacherClassProgram" type="button">Save Class Program<\/button>/);
+  assert.match(portalPage, /<select id="teacherClassProgramDownloadType">[\s\S]*<option value="" selected disabled>Select a program<\/option>[\s\S]*<option value="class">CLASS PROGRAM<\/option>[\s\S]*<option value="teacher">TEACHER'S PROGRAM<\/option>[\s\S]*<\/select>/);
+  assert.doesNotMatch(portalPage, /id="downloadTeacherClassProgram"/);
+  assert.match(portalPage, /\$\("teacherClassProgramDownloadType"\)\.addEventListener\("change",downloadTeacherClassProgram\)/);
+  assert.match(portalPage, /\$\("saveTeacherClassProgram"\)\.addEventListener\("click",saveTeacherClassProgram\)/);
+  assert.match(portalPage, /function recalculateTeacherClassProgramTimes\(changedInput\)/);
+  assert.match(portalPage, /function updateTeacherClassProgramSchedule\(input\)/);
+  assert.match(portalPage, /function renderTeacherClassProgramSubjects\(subjectValues,customSubjects\)/);
+  assert.match(portalPage, /function uniqueTeacherClassProgramSubjects\(values\)/);
+  assert.match(portalPage, /classProgramManualSubjectValue/);
+  assert.match(portalPage, /startInput\.disabled=index>0/);
+  assert.match(portalPage, /function parseTeacherClassProgramTime\(value\)/);
+  assert.match(portalPage, /function beginTeacherClassProgramTimeEdit\(input\)/);
+  assert.match(portalPage, /input\.showPicker\(\)/);
+  assert.match(portalPage, /input\.addEventListener\("change"/);
+  assert.match(portalPage, /api\("\/api\/teacher\/profile\/class-program"/);
+  assert.match(portalPage, /<td colspan="5" class="class-program-subject-cell" data-subject="Flag Raising Ceremony">Flag Raising Ceremony<\/td>/);
+  assert.match(portalPage, /<td colspan="5" class="class-program-subject-cell" data-subject="Health Break">Health Break<\/td>/);
+  assert.match(portalPage, /<td colspan="5" class="class-program-subject-cell" data-subject="LUNCH BREAK">LUNCH BREAK<\/td>/);
+  assert.match(portalStyles, /#teacherProfileForm\{[^}]*background:var\(--gd-surface\)[^}]*color:var\(--gd-text\)/);
+  assert.match(portalStyles, /\.class-program-table th\{background:var\(--gd-surface-3\)/);
+  assert.match(portalStyles, /\.class-program-time-display,.time-input input\{[^}]*text-align:center/);
+  assert.match(portalStyles, /\.class-program-subject\{[^}]*appearance:auto/);
+  assert.match(portalStyles, /\.time-input input\[type="time"\]::-webkit-calendar-picker-indicator\{display:none\}/);
+  assert.match(portalPage, /id="teacherPasswordForm" hidden/);
+  assert.match(portalPage, /\$\("teacherPasswordForm"\)\.hidden=tab\.id!=="teacherProfileBasicTab"/);
+  assert.match(portalPage, /selectTeacherProfileTab\(\$\("teacherProfileClassProgramTab"\)\)/);
   assert.match(portalPage, /id="teacherProfileSchoolYear"[^>]*>[\s\S]*?<input id="teacherProfileFirstDayOfSchool" name="firstDayOfSchool" type="date">/);
   assert.match(portalPage, /id="teacherProfileFirstDayOfSchool"[^>]*>[\s\S]*?<input id="teacherProfileEndOfSchoolYear" name="endOfSchoolYear" type="date">/);
+  assert.match(portalPage, /id="teacherProfileEligibility" name="eligibility" maxlength="120"/);
+  assert.match(portalPage, /id="teacherProfileEducationalQualification" name="educationalQualification" maxlength="200"/);
+  assert.match(portalPage, /id="teacherProfileFirstAppointmentDate" name="firstAppointmentDate" type="date"/);
+  assert.match(portalPage, /id="teacherProfileLatestAppointmentDate" name="latestAppointmentDate" type="date"/);
+  assert.match(portalPage, /id="teacherProfileLengthOfService" name="lengthOfService" maxlength="50" placeholder="Calculated automatically" readonly/);
+  assert.match(portalPage, /id="teacherProfileDistrictSupervisor" name="districtSupervisor" maxlength="120"/);
   assert.match(portalPage, /id="attendanceSchoolYearHint"/);
   assert.match(portalPage, /function attendanceSchoolYearRange\(\)/);
-  assert.match(portalPage, /#teacherProfileForm \.teacher-profile-tabs\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)/);
+  assert.match(portalPage, /#teacherProfileForm \.teacher-profile-tabs\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)/);
   assert.doesNotMatch(portalPage, /teacherPds|pds-printing|pds-workbook|pds-sheet/);
   assert.doesNotMatch(serverSource, /url\.pathname === "\/api\/teacher\/profile\/pds"/);
   assert.match(portalPage, /function selectTeacherProfileTab\(tab\)/);
@@ -3508,6 +3922,148 @@ async function createEmptyTestWorkbook(databasePath) {
   await workbook.xlsx.writeFile(databasePath);
 }
 
+test("SF2 no-class export merges gender cells and round-trips the reason", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "sf2-no-class-export-"));
+  const databasePath = path.join(directory, "database.sqlite");
+  const migrationWorkbookPath = path.join(directory, "migration.xlsx");
+  await createEmptyTestWorkbook(migrationWorkbookPath);
+  const server = createServer({
+    databasePath,
+    migrationWorkbookPath,
+    calendarFetch: async () => ({ ok: true, json: async () => [] }),
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(async () => {
+    if (server.listening) {
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const registration = await fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "SF2 Export Teacher",
+      email: "sf2.export@example.com",
+      password: "secure-pass-123",
+      role: "teacher",
+      extra: "SF2 Export Room",
+      grade: "Grade 5",
+    }),
+  });
+  assert.equal(registration.status, 201);
+  const cookie = registration.headers.get("set-cookie").split(";")[0];
+  const profileResponse = await fetch(`${baseUrl}/api/teacher/profile`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      name: "SF2 Export Teacher",
+      email: "sf2.export@example.com",
+      classroomNumber: "SF2 Export Room",
+      grade: "Grade 5",
+      section: "Mabini",
+      sectionsHandled: ["Mabini"],
+      schoolYear: "2026-2027",
+      firstDayOfSchool: "2026-10-01",
+      endOfSchoolYear: "2027-03-31",
+      schoolName: "Sample Elementary School",
+    }),
+  });
+  assert.equal(profileResponse.status, 200);
+
+  const students = [];
+  for (const [index, gender] of ["Male", "Male", "Female", "Female"].entries()) {
+    const response = await fetch(`${baseUrl}/api/students`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        firstName: `Learner${index + 1}`,
+        lastName: "Test",
+        gender,
+        lrn: `12345678901${index}`,
+        birthdate: "2016-01-15",
+        section: "Mabini",
+      }),
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+    students.push((await response.json()).student);
+  }
+
+  const month = "2026-10";
+  const noClassDate = "2026-10-05";
+  const attendanceResponse = await fetch(`${baseUrl}/api/attendance/month?month=${month}`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(attendanceResponse.status, 200, await attendanceResponse.clone().text());
+  const attendance = await attendanceResponse.json();
+  const saveResponse = await fetch(`${baseUrl}/api/attendance/month`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      month,
+      records: attendance.students.map((student) => ({
+        studentId: student.id,
+        attendance: Array(attendance.dates.length).fill(""),
+      })),
+      noClassDates: [noClassDate],
+      noClassReasons: { [noClassDate]: "Founding Anniversary" },
+    }),
+  });
+  assert.equal(saveResponse.status, 200, await saveResponse.clone().text());
+
+  const noClassDailyResponse = await fetch(`${baseUrl}/api/attendance?date=${noClassDate}`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(noClassDailyResponse.status, 200);
+  const noClassDaily = await noClassDailyResponse.json();
+  assert.equal(noClassDaily.noClass, true);
+  assert.equal(noClassDaily.noClassReason, "Founding Anniversary");
+  assert.ok(noClassDaily.students.every(({ status }) => status === ""));
+  const attemptedNoClassSave = await fetch(`${baseUrl}/api/attendance`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      date: noClassDate,
+      records: students.map((student) => ({ studentId: student.id, status: "Present" })),
+    }),
+  });
+  assert.equal(attemptedNoClassSave.status, 400);
+  assert.match((await attemptedNoClassSave.json()).error, /Founding Anniversary/);
+
+  const exportResponse = await fetch(`${baseUrl}/api/attendance/month/export?month=${month}`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(exportResponse.status, 200, await exportResponse.clone().text());
+  const exportBuffer = Buffer.from(await exportResponse.arrayBuffer());
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(exportBuffer);
+  const sheet = workbook.getWorksheet("OCT 2026");
+  assert.equal(sheet.getCell("AQ9").value, attendance.dates.length - 1);
+  const dateIndex = attendance.dates.indexOf(noClassDate);
+  const column = 7 + dateIndex;
+  const columnLetter = sheet.getColumn(column).letter;
+  assert.equal(sheet.getCell(13, column).value, "FOUNDING ANNIVERSARY");
+  assert.equal(sheet.getCell(13, column).alignment.textRotation, 90);
+  assert.equal(sheet.getCell(13, column).note, "No Class – Founding Anniversary");
+  assert.ok(sheet.model.merges.includes(`${columnLetter}13:${columnLetter}14`));
+  assert.ok(sheet.model.merges.includes(`${columnLetter}64:${columnLetter}65`));
+
+  const importResponse = await fetch(`${baseUrl}/api/attendance/month/import?month=${month}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream", Cookie: cookie },
+    body: exportBuffer,
+  });
+  assert.equal(importResponse.status, 200, await importResponse.clone().text());
+  const afterImportResponse = await fetch(`${baseUrl}/api/attendance/month?month=${month}`, {
+    headers: { Cookie: cookie },
+  });
+  const afterImport = await afterImportResponse.json();
+  assert.deepEqual(afterImport.noClassDates, [noClassDate]);
+  assert.equal(afterImport.noClassReasons[noClassDate], "Founding Anniversary");
+});
+
 test.skip("bootstrap administrator credentials (removed)", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "admin-bootstrap-"));
   const databasePath = path.join(directory, "database.sqlite");
@@ -3637,7 +4193,12 @@ test("registrations persist in the workbook and can sign in after a restart", as
     }
   }
 
-  let server = createServer({ databasePath, migrationWorkbookPath, generatedReportsDirectory });
+  let server = createServer({
+    databasePath,
+    migrationWorkbookPath,
+    generatedReportsDirectory,
+    calendarFetch: async () => ({ ok: true, json: async () => [] }),
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   context.after(async () => {
     if (server.listening) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -3670,6 +4231,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
       await fs.readFile(path.join(__dirname, "..", "assets", filename)),
     );
   }
+  assert.equal((await fetch(`${baseUrl}/class-program-template.docx`)).status, 404);
   for (const [entryPath, entryName] of [["/parents", "parents"]]) {
     const entryResponse = await fetch(`${baseUrl}${entryPath}`);
     assert.equal(entryResponse.status, 200);
@@ -3706,7 +4268,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.match(portalPage, /#teacherProfilePage:not\(\[hidden\]\)\{position:relative;z-index:1;min-height:0;max-height:calc\(100vh - 76px\);overflow-y:auto;overflow-x:hidden/);
   assert.match(portalPage, /#teacherProfilePage:not\(\[hidden\]\)::-webkit-scrollbar\{width:10px\}/);
   assert.match(portalPage, /\.topbar\{display:flex;position:sticky;top:0;z-index:10/);
-  assert.match(portalPage, /\.menu-toggle\{display:grid;flex:0 0 44px;width:44px;height:44px;place-items:center;position:relative;z-index:11/);
+  assert.match(portalPage, /\.menu-toggle\{[^}]*display:grid;[^}]*flex:0 0 44px;[^}]*width:44px;[^}]*height:44px;[^}]*place-items:center;[^}]*position:relative;[^}]*z-index:11/);
   assert.ok(portalPage.indexOf('data-logout>Sign out</button>') < portalPage.indexOf('class="sidebar-footer-icon"'));
   assert.match(portalPage, /<link rel="icon" type="image\/png" href="\/favicon\.png">/);
   const sidebarIconResponse = await fetch(`${baseUrl}/icon.png`);
@@ -3817,11 +4379,14 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.doesNotMatch(sectionControlsSource[0], /All sections/);
   assert.match(sectionControlsSource[0], /pendingStudentSection=canKeep\?previous:\(handledSections\[0\]\|\|\(hasUnassignedStudents\?"__unassigned__":""\)\)/);
   assert.match(sectionControlsSource[0], /new Option\("No sections available",""\)/);
-  assert.match(sectionControlsSource[0], /if\(rosterStudents\.length\)/);
+  assert.match(sectionControlsSource[0], /if\(rosterStudents\.length&&hasUnassignedStudents\)/);
   assert.match(portalPage, /id="addNewSection"[^>]*>\+ Add New Section/);
   assert.match(portalPage, /id="newSectionName" maxlength="100" autocomplete="off"/);
   assert.match(portalPage, /id="newSectionGrade" maxlength="100" autocomplete="off"/);
   assert.match(portalPage, /id="newSectionDialog"[\s\S]*?id="importSF1"[^>]*>Import SF1[\s\S]*?id="saveNewSection"[^>]*>Add Section/);
+  assert.match(portalPage, /function updateSF1ImportButton\(file\)[\s\S]*?button\.textContent="✓ "\+filename/);
+  assert.match(portalPage, /button\.setAttribute\("aria-label","Selected SF1 file: "\+filename\)/);
+  assert.match(portalPage, /id="sf1FileName"[^>]*role="status"[^>]*aria-live="polite"/);
   assert.match(portalPage, /id="teacherProfileSectionsHandled"/);
   assert.match(portalPage, /id="teacherProfileSubjectsHandled"/);
   assert.match(portalPage, /id="studentSection" name="section"/);
@@ -3859,7 +4424,8 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.match(portalPage, /\.sidebar\{--sidebar-ink:#f8fbff;[^}]*linear-gradient\(155deg,#172554 0%,#173b5c 56%,#14534f 100%\)/);
   assert.match(portalPage, /\.sidebar \.nav-link\[aria-current="page"\]\{[^}]*background:linear-gradient\(110deg,#fff 0%,#edf6ff 100%\)/);
   assert.match(portalPage, /window\.matchMedia\("\(max-width: 760px\)"\)/);
-  assert.match(portalPage, /toggle\("sidebar-collapsed"\)/);
+  assert.match(portalPage, /classList\.toggle\("sidebar-collapsed",!open\)/);
+  assert.match(portalPage, /focusWorkspacePage\(page\)/);
   assert.match(portalPage, /<fieldset class="grade-fieldset" id="gradeFields">/);
   assert.match(portalPage, /id="teacherProfileSchoolName"/);
   assert.match(portalPage, /id="teacherProfileSchoolId"/);
@@ -4254,7 +4820,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.match(portalPage, /var selectedStatus=select\.value/);
   assert.match(portalPage, /var selectedTotalStatus=selectedStatus==="AbsentX"\?"Absent":selectedStatus/);
   assert.match(portalPage, /attendance-reason-input/);
-  assert.match(portalPage, /noClassMark\.textContent="NC"/);
+  assert.match(portalPage, /noClassMark\.textContent=noClassDisplayLabel\(result,date\)/);
   assert.match(portalPage, /\.attendance-table td\.attendance-no-class-cell\{background:#e6e6e6/);
   assert.match(portalPage, /control\.disabled=isNoClass/);
   assert.match(portalPage, /fetch\("\/api\/attendance\/month\/export\?"\+exportParams\.toString\(\)\)/);
@@ -4535,7 +5101,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.match(portalPage, /aria-labelledby="teacherCalendarGridViewLabel"[\s\S]*?id="teacherCalendarGridViewLabel">Month<\/h3>[\s\S]*?class="teacher-calendar-weekdays"/);
   assert.match(portalPage, /\.teacher-calendar-grid-card\{overflow:visible\}/);
   assert.match(portalPage, /\.teacher-calendar-grid-heading-wrap\{position:sticky;top:var\(--gd-topbar-h\);z-index:8;[^}]*background:var\(--card\)/);
-  assert.match(portalPage, /\$\("teacherCalendarGridViewLabel"\)\.textContent=\s*\(calendarState\.view==="week"\?"Week: ":"Month: "\)\+calendarPeriodLabel\(range\)/);
+  assert.match(portalPage, /\$\("teacherCalendarGridViewLabel"\)\.textContent=\s*\(calendarState\.view==="week"\?"Week: ":calendarState\.view==="year"\?"Year: ":"Month: "\)\+calendarPeriodLabel\(range\)/);
   assert.match(portalPage, /id="teacherCalendarSchoolYearHeading">DepEd School Calendar · SY 2026–2027/);
   assert.match(portalPage, /<details class="teacher-calendar-school-year-details" open>[\s\S]*?<summary class="teacher-calendar-school-year-heading">[\s\S]*?id="teacherCalendarSchoolYearHeading"[\s\S]*?<\/summary>[\s\S]*?<ol class="teacher-calendar-term-list"/);
   assert.match(portalPage, /id="teacherCalendarTermList"/);
@@ -4543,6 +5109,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.match(portalPage, /function renderTeacherCalendarSchoolYear\(schedule\)/);
   assert.match(portalPage, /function calendarSchoolActivityDates\(activity,nonWorkingHolidayDates\)/);
   assert.match(portalPage, /function calendarSchoolActivityIndicatorLabel\(kind\)/);
+  assert.match(portalPage, /assessment:""/);
   assert.match(portalPage, /calendarSchoolActivityIndicators\(schoolActivities\.map\(function\(entry\)\{\s*return entry\.activity;\s*\}\)\)/);
   assert.match(portalPage, /cell\.classList\.add\("has-deped-activity"\)/);
   assert.match(portalPage, /has-deped-highlight-/);
@@ -4669,7 +5236,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.deepEqual(appearanceValues.slice(0, 3), ["system", "light", "dark"]);
   assert.equal(appearanceValues.length - 3, 22, "Appearance includes 22 custom themes in addition to the standard choices");
   assert.ok(appearanceValues.includes("navy-gold"));
-  assert.ok(portalPage.includes('var appTheme="navy-gold"'), "Navy & Gold is the default appearance");
+  assert.ok(portalPage.includes('var appTheme="light"'), "Light is the default appearance");
   for (const theme of appearanceValues.slice(3)) {
     assert.ok(portalPage.includes(`:root[data-theme="${theme}"]`), `${theme} has a theme palette`);
   }
@@ -4768,8 +5335,17 @@ test("registrations persist in the workbook and can sign in after a restart", as
     division: "",
     district: "",
     position: "",
+    eligibility: "",
+    educationalQualification: "",
+    firstAppointmentDate: "",
+    latestAppointmentDate: "",
+    lengthOfService: "",
     schoolHead: "",
     schoolHeadPosition: "",
+    districtSupervisor: "",
+    classProgram: null,
+    classProgramSubjects: null,
+    classProgramCustomSubjects: [],
     hasPhoto: false,
     hasSchoolLogo: false,
   });
@@ -4852,8 +5428,14 @@ test("registrations persist in the workbook and can sign in after a restart", as
     division: "Zamboanga City",
     district: "West District",
     position: "Master Teacher I",
+    eligibility: "",
+    educationalQualification: "",
+    firstAppointmentDate: "",
+    latestAppointmentDate: "",
+    lengthOfService: "",
     schoolHead: "Alex Principal",
     schoolHeadPosition: "Principal II",
+    districtSupervisor: "",
   });
   const subjectChoices = [
     "Filipino",
@@ -7357,6 +7939,12 @@ test("registrations persist in the workbook and can sign in after a restart", as
     );
     assert.equal(gradePreviewResponse.status, 200, `${testCase.grade} SF9 preview`);
     const gradePreviewHtml = await gradePreviewResponse.text();
+    const gradeLevelValue = testCase.grade.replace(/^Grade\s*/i, "");
+    assert.match(
+      gradePreviewHtml,
+      new RegExp(`<td data-row="18" data-column="9"[^>]*>${gradeLevelValue}</td>`),
+      `${testCase.grade} SF9 preview does not repeat the Grade label`,
+    );
     const gradeSubjectLabels = Array.from(
       gradePreviewHtml.matchAll(/<td data-row="(?:3[2-9]|4[01])" data-column="2" colspan="4"[^>]*>(.*?)<\/td>/g),
       (match) => match[1],
@@ -7371,6 +7959,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
       const gradeWorkbook = new ExcelJS.Workbook();
       await gradeWorkbook.xlsx.load(Buffer.from(await gradeWorkbookResponse.arrayBuffer()));
       const gradeSheet = gradeWorkbook.getWorksheet("SF9 - GRADE 4-10");
+      assert.equal(gradeSheet.getCell("I18").value, "1", "the SF9 workbook avoids repeating the Grade label");
       assert.deepEqual(
         Array.from({ length: 5 }, (_, index) => gradeSheet.getCell(32 + index, 2).value),
         testCase.subjects,
@@ -7896,6 +8485,157 @@ test("registrations persist in the workbook and can sign in after a restart", as
     { id: importedStudents[1].id, days: attendanceDates.length, recorded: 0 },
     { id: finalStudents[2].id, days: attendanceDates.length, recorded: 0 },
   ]);
+  const juneAttendanceResponse = await fetch(`${baseUrl}/api/attendance/month?month=2026-06`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(juneAttendanceResponse.status, 200);
+  const juneAttendance = await juneAttendanceResponse.json();
+  const independenceDay = "2026-06-12";
+  assert.ok(juneAttendance.noClassDates.includes(independenceDay));
+  assert.equal(juneAttendance.noClassReasons[independenceDay], "Independence Day");
+  assert.deepEqual(juneAttendance.nationalHolidays.find(({ date }) => date === independenceDay), {
+    date: independenceDay,
+    title: "Independence Day",
+  });
+  const independenceDayIndex = juneAttendance.dates.indexOf(independenceDay);
+  assert.ok(independenceDayIndex >= 0);
+  assert.ok(juneAttendance.students.every((student) => student.attendance[independenceDayIndex] === ""));
+  const dailyHolidayResponse = await fetch(`${baseUrl}/api/attendance?date=${independenceDay}`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(dailyHolidayResponse.status, 200);
+  const dailyHoliday = await dailyHolidayResponse.json();
+  assert.equal(dailyHoliday.noClass, true);
+  assert.equal(dailyHoliday.noClassReason, "Independence Day");
+  assert.ok(dailyHoliday.students.every((student) => student.status === ""));
+  const saveDailyHoliday = await fetch(`${baseUrl}/api/attendance`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: teacherCookie },
+    body: JSON.stringify({
+      date: independenceDay,
+      records: dailyHoliday.students.map((student) => ({ studentId: student.id, status: "Present" })),
+    }),
+  });
+  assert.equal(saveDailyHoliday.status, 400);
+  assert.match((await saveDailyHoliday.json()).error, /No Class – Independence Day/);
+
+  const localNonWorkingDate = "2026-06-15";
+  const calendarDatabase = new DatabaseSync(`${databasePath}.calendar.sqlite`);
+  try {
+    calendarDatabase.prepare(`
+      INSERT OR REPLACE INTO calendar_holidays (
+        id, year, date, title, kind, holiday_type, is_non_working,
+        municipality, source_name, source_url
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      "test-local-non-working-day",
+      2026,
+      localNonWorkingDate,
+      "Local Founding Day",
+      "local",
+      "Local holiday",
+      1,
+      "Zamboanga del Sur",
+      "Test fixture",
+      "",
+    );
+  } finally {
+    calendarDatabase.close();
+  }
+  const juneWithLocalHolidayResponse = await fetch(`${baseUrl}/api/attendance/month?month=2026-06`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(juneWithLocalHolidayResponse.status, 200);
+  const juneWithLocalHoliday = await juneWithLocalHolidayResponse.json();
+  assert.ok(juneWithLocalHoliday.noClassDates.includes(localNonWorkingDate));
+  assert.equal(juneWithLocalHoliday.noClassReasons[localNonWorkingDate], "Local Founding Day");
+  assert.deepEqual(juneWithLocalHoliday.localHolidays.find(({ date }) => date === localNonWorkingDate), {
+    date: localNonWorkingDate,
+    title: "Local Founding Day",
+  });
+  const localHolidayAttendanceResponse = await fetch(`${baseUrl}/api/attendance?date=${localNonWorkingDate}`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(localHolidayAttendanceResponse.status, 200);
+  const localHolidayDay = await localHolidayAttendanceResponse.json();
+  assert.equal(localHolidayDay.noClass, true);
+  assert.equal(localHolidayDay.noClassReason, "Local Founding Day");
+  const attemptedLocalHolidayAttendance = await fetch(`${baseUrl}/api/attendance`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: teacherCookie },
+    body: JSON.stringify({
+      date: localNonWorkingDate,
+      records: juneWithLocalHoliday.students.map((student) => ({
+        studentId: student.id,
+        status: "Present",
+      })),
+    }),
+  });
+  assert.equal(attemptedLocalHolidayAttendance.status, 400);
+  assert.match((await attemptedLocalHolidayAttendance.json()).error, /Local Founding Day/);
+  const attemptedHolidayAttendance = juneAttendance.students.map((student) => ({
+    studentId: student.id,
+    attendance: student.attendance,
+    reasons: student.reasons,
+  }));
+  attemptedHolidayAttendance[0].attendance[independenceDayIndex] = "Present";
+  const saveOnNationalHoliday = await fetch(`${baseUrl}/api/attendance/month`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: teacherCookie },
+    body: JSON.stringify({
+      month: "2026-06",
+      records: attemptedHolidayAttendance,
+      noClassDates: juneAttendance.noClassDates,
+      noClassReasons: juneAttendance.noClassReasons,
+    }),
+  });
+  assert.equal(saveOnNationalHoliday.status, 400);
+  assert.match((await saveOnNationalHoliday.json()).error, /2026-06-12 is marked Holiday\/No Class/);
+  const juneSF2Response = await fetch(`${baseUrl}/api/attendance/month/export?month=2026-06`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(juneSF2Response.status, 200);
+  const juneSF2Workbook = new ExcelJS.Workbook();
+  await juneSF2Workbook.xlsx.load(Buffer.from(await juneSF2Response.arrayBuffer()));
+  const juneSF2Sheet = juneSF2Workbook.getWorksheet("JUN 2026");
+  assert.ok(juneSF2Sheet);
+  const sf2Learner = juneAttendance.students.find((student) => student.gender === "Male")
+    || juneAttendance.students.find((student) => student.gender === "Female");
+  const sameGenderLearners = juneAttendance.students.filter((student) => student.gender === sf2Learner.gender);
+  const sf2LearnerRow = sf2Learner.gender === "Male"
+    ? 13 + sameGenderLearners.indexOf(sf2Learner)
+    : 64 + sameGenderLearners.indexOf(sf2Learner);
+  const independenceDayColumn = 7 + independenceDayIndex;
+  const independenceDayCell = juneSF2Sheet.getCell(sf2LearnerRow, independenceDayColumn);
+  assert.equal(independenceDayCell.value, "INDEPENDENCE DAY");
+  assert.equal(independenceDayCell.alignment.textRotation, 90);
+  const firstGenderRow = sf2Learner.gender === "Male" ? 13 : 64;
+  if (sameGenderLearners.length > 1) {
+    assert.ok(juneSF2Sheet.model.merges.includes(
+      `${juneSF2Sheet.getColumn(independenceDayColumn).letter}${firstGenderRow}:${juneSF2Sheet.getColumn(independenceDayColumn).letter}${firstGenderRow + sameGenderLearners.length - 1}`,
+    ));
+  }
+  assert.equal(juneSF2Sheet.getCell(10, 7 + independenceDayIndex).note, "No Class – Independence Day");
+  assert.equal(juneSF2Sheet.getCell(firstGenderRow, independenceDayColumn).note, "No Class – Independence Day");
+  const heroesDayMonth = await fetch(`${baseUrl}/api/attendance/month?month=2026-08`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(heroesDayMonth.status, 200);
+  const heroesDayAttendance = await heroesDayMonth.json();
+  assert.equal(heroesDayAttendance.noClassReasons["2026-08-31"], "National Heroes Day");
+  const rizalDayMonth = await fetch(`${baseUrl}/api/attendance/month?month=2026-12`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(rizalDayMonth.status, 200);
+  const rizalDayAttendance = await rizalDayMonth.json();
+  assert.equal(rizalDayAttendance.noClassReasons["2026-12-30"], "Rizal Day");
+  const localHolidayMonth = await fetch(`${baseUrl}/api/attendance/month?month=2026-09`, {
+    headers: { Cookie: teacherCookie },
+  });
+  assert.equal(localHolidayMonth.status, 200);
+  const localHolidayAttendance = await localHolidayMonth.json();
+  assert.equal(localHolidayAttendance.nationalHolidays.some(({ date }) => date === "2026-09-17"), false);
+  assert.equal(localHolidayAttendance.noClassDates.includes("2026-09-17"), false);
   const monthlyRecords = emptyMonth.students.map(({ id }) => ({
     studentId: id,
     attendance: Array(attendanceDates.length).fill(""),
@@ -8363,8 +9103,21 @@ test("registrations persist in the workbook and can sign in after a restart", as
   );
   for (const rowNumber of exportedRowsByName.values()) {
     const noClassCell = noClassExportSheet.getCell(rowNumber, noClassDateColumn);
-    assert.equal(noClassCell.value, "NC", `learner row ${rowNumber} displays NC`);
+    assert.equal(noClassCell.value, "FOUNDING ANNIVERSARY",
+      `learner row ${rowNumber} displays the closure reason`);
+    assert.equal(noClassCell.alignment.textRotation, 90,
+      `learner row ${rowNumber} displays the closure reason vertically`);
     assert.equal(noClassCell.fill.pattern, "none", `learner row ${rowNumber} has no fill`);
+  }
+  for (const [gender, firstRow] of [["Male", 13], ["Female", 64]]) {
+    const genderStudents = finalStudents.filter((student) => student.gender === gender);
+    if (!genderStudents.length) continue;
+    const columnLetter = noClassExportSheet.getColumn(noClassDateColumn).letter;
+    if (genderStudents.length > 1) {
+      assert.ok(noClassExportSheet.model.merges.includes(
+        `${columnLetter}${firstRow}:${columnLetter}${firstRow + genderStudents.length - 1}`,
+      ), `${gender} no-class cells are merged separately`);
+    }
   }
   assertNoLightGraySf2Fills(noClassExportSheet);
   const classDayColumn = noClassDateColumn === 7 ? 8 : 7;
@@ -8445,6 +9198,10 @@ test("registrations persist in the workbook and can sign in after a restart", as
   const monthWithStatusesData = await monthWithStatuses.json();
   const transferInStudentId = [...monthlyStatusByStudent].find(([, status]) => status === "Transferred In")[0];
   const transferInStudent = monthWithStatusesData.students.find((student) => student.id === transferInStudentId);
+  assert.ok(
+    transferInStudent.statusEvents.some((event) => event.status === "Transferred In" && event.date === `${attendanceMonth}-15`),
+    "monthly attendance includes dated status history for summary calculations",
+  );
   assert.deepEqual(
     transferInStudent.lockedDates,
     monthWithStatusesData.dates.filter((date) => date < `${attendanceMonth}-15`),
@@ -9918,6 +10675,106 @@ test("appearance preference persists across portal server restarts", async (cont
   assert.deepEqual(await restoredPreference.json(), { theme: "navy-gold" });
 });
 
+test("teachers can export and restore all portal data in a portable backup", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "grade5-portable-backup-"));
+  const databasePath = path.join(directory, "database.sqlite");
+  const migrationWorkbookPath = path.join(directory, "migration.xlsx");
+  await createEmptyTestWorkbook(migrationWorkbookPath);
+  const server = createServer({ databasePath, migrationWorkbookPath });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(async () => {
+    if (server.listening) {
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const registerTeacher = async (name, email) => fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name,
+      email,
+      password: "secure-pass-123",
+      role: "teacher",
+      extra: `${name} Room`,
+      grade: "Grade 5",
+    }),
+  });
+  const firstRegistration = await registerTeacher("Transfer Teacher", "transfer@example.com");
+  assert.equal(firstRegistration.status, 201);
+  const firstCookie = firstRegistration.headers.get("set-cookie").split(";")[0];
+  const browserStorage = {
+    gradePortalTheme: "navy-gold",
+    "gradePortalStudentSection:T001:class-1": "Mabini",
+  };
+  const unauthenticatedExport = await fetch(`${baseUrl}/api/data/backup/export`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ browserStorage }),
+  });
+  assert.equal(unauthenticatedExport.status, 401);
+
+  const exportResponse = await fetch(`${baseUrl}/api/data/backup/export`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: firstCookie },
+    body: JSON.stringify({ browserStorage }),
+  });
+  assert.equal(exportResponse.status, 200);
+  assert.match(exportResponse.headers.get("content-type"), /application\/zip/);
+  assert.match(exportResponse.headers.get("content-disposition"), /GraceDesk-Backup-.*\.zip/);
+  const archive = Buffer.from(await exportResponse.arrayBuffer());
+  const zip = await JSZip.loadAsync(archive);
+  assert.ok(zip.file("data/portal.sqlite"));
+  assert.deepEqual(
+    JSON.parse(await zip.file("data/browser-storage.json").async("string")),
+    browserStorage,
+  );
+
+  const secondRegistration = await registerTeacher("Temporary Teacher", "temporary@example.com");
+  assert.equal(secondRegistration.status, 201);
+  const secondCookie = secondRegistration.headers.get("set-cookie").split(";")[0];
+  const rejectedRestore = await fetch(`${baseUrl}/api/data/backup/restore`, {
+    method: "POST",
+    headers: { "Content-Type": "application/zip", Cookie: secondCookie },
+    body: Buffer.from("not a GraceDesk backup"),
+  });
+  assert.equal(rejectedRestore.status, 400);
+  assert.match((await rejectedRestore.json()).error, /valid GraceDesk backup/i);
+
+  const restoreResponse = await fetch(`${baseUrl}/api/data/backup/restore`, {
+    method: "POST",
+    headers: { "Content-Type": "application/zip", Cookie: secondCookie },
+    body: archive,
+  });
+  assert.equal(restoreResponse.status, 200);
+  const restored = await restoreResponse.json();
+  assert.equal(restored.restored, true);
+  assert.deepEqual(restored.browserStorage, browserStorage);
+
+  const originalLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "transfer@example.com",
+      password: "secure-pass-123",
+      role: "teacher",
+    }),
+  });
+  assert.equal(originalLogin.status, 200);
+  const removedLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "temporary@example.com",
+      password: "secure-pass-123",
+      role: "teacher",
+    }),
+  });
+  assert.equal(removedLogin.status, 401);
+});
+
 test("teacher registration assigns unique classroom numbers without asking for one", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "grade5-portal-"));
   const databasePath = path.join(directory, "database.sqlite");
@@ -10123,6 +10980,239 @@ test("DepEd calendar activities exclude weekends and non-working holidays", asyn
   );
 });
 
+test("curriculum API requires a teacher session and filters the private SQLite source", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "curriculum-api-"));
+  const databasePath = path.join(directory, "portal.sqlite");
+  const migrationWorkbookPath = path.join(directory, "migration.xlsx");
+  const calendarDatabasePath = path.join(directory, "calendar.sqlite");
+  const curriculumDatabasePath = path.join(directory, "curriculum.sqlite");
+  await createEmptyTestWorkbook(migrationWorkbookPath);
+  const curriculumDatabase = new DatabaseSync(curriculumDatabasePath);
+  curriculumDatabase.exec(`
+    CREATE TABLE subjects (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      grade_level INTEGER NOT NULL,
+      source_file TEXT NOT NULL
+    );
+    CREATE TABLE curriculum (
+      id INTEGER PRIMARY KEY,
+      subject_id INTEGER NOT NULL,
+      term_no INTEGER NOT NULL,
+      term_name TEXT NOT NULL,
+      week_start INTEGER,
+      week_end INTEGER,
+      week_label TEXT NOT NULL,
+      subdomain TEXT,
+      values_focus TEXT,
+      content_standard TEXT,
+      performance_standard TEXT,
+      learning_competency TEXT NOT NULL,
+      suggested_activities TEXT,
+      source_note TEXT,
+      source_database TEXT NOT NULL
+    );
+    INSERT INTO subjects VALUES (1, 'Mathematics', 5, 'Math source.pdf');
+    INSERT INTO curriculum VALUES
+      (1, 1, 1, 'First Term', 2, 2, '2', 'Number Sense', NULL, NULL, NULL,
+       'Exact competency', NULL, 'Source note', 'Grade 5 source'),
+      (2, 1, 1, 'First Term', 1, 3, '1-3', NULL, NULL, 'Content standard',
+       'Performance standard', 'Range competency', 'Suggested activity', NULL, 'Grade 5 source'),
+      (3, 1, 1, 'First Term', NULL, NULL, '*', NULL, NULL, NULL, NULL,
+       'Term-wide competency', NULL, NULL, 'Grade 5 source')
+  `);
+  curriculumDatabase.close();
+  const server = createServer({
+    databasePath,
+    migrationWorkbookPath,
+    calendarDatabasePath,
+    curriculumDatabasePath,
+    calendarFetch: async () => ({ ok: true, json: async () => [] }),
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(async () => {
+    if (server.listening) {
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const unauthorized = await fetch(`${baseUrl}/api/curriculum/subjects`);
+  assert.equal(unauthorized.status, 401);
+  assert.equal((await fetch(`${baseUrl}/curriculum.sqlite`)).status, 404);
+  const registration = await fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "Curriculum Teacher",
+      email: "curriculum.teacher@example.com",
+      password: "curriculum-test-password",
+      role: "teacher",
+      grade: "Grade 5",
+    }),
+  });
+  assert.equal(registration.status, 201);
+  const cookie = registration.headers.get("set-cookie").split(";")[0];
+  const request = (pathname, options = {}) => fetch(`${baseUrl}${pathname}`, {
+    ...options,
+    headers: { ...(options.headers || {}), Cookie: cookie },
+  });
+
+  const subjectsResponse = await request("/api/curriculum/subjects");
+  assert.equal(subjectsResponse.status, 200);
+  assert.equal((await subjectsResponse.json())[0].name, "Mathematics");
+  const termsResponse = await request("/api/curriculum/terms?subject=1");
+  assert.deepEqual(await termsResponse.json(), [{ termNo: 1, termName: "First Term" }]);
+  const weeksResponse = await request("/api/curriculum/weeks?subject=1&term=1");
+  assert.deepEqual(await weeksResponse.json(), [1, 2, 3]);
+  const recordsResponse = await request("/api/curriculum?subject=1&term=1&week=2");
+  const records = await recordsResponse.json();
+  assert.equal(recordsResponse.status, 200);
+  assert.deepEqual(new Set(records.map((record) => record.id)), new Set([1, 2, 3]));
+  assert.equal(records.find((record) => record.id === 1).contentStandard, null);
+  const unauthenticatedScheduleSync = await fetch(`${baseUrl}/api/teacher-calendar/schedule-sync`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      date: "2026-06-22",
+      gradeLevel: 5,
+      subjects: [{ subject: "Mathematics 5", days: [0, 1, 2] }],
+    }),
+  });
+  assert.equal(unauthenticatedScheduleSync.status, 401);
+  const scheduleSyncResponse = await request("/api/teacher-calendar/schedule-sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      date: "2026-06-22",
+      gradeLevel: 5,
+      subjects: [{ subject: "Mathematics 5", days: [0, 1, 2] }],
+    }),
+  });
+  assert.equal(scheduleSyncResponse.status, 200);
+  const scheduleSync = await scheduleSyncResponse.json();
+  assert.equal(scheduleSync.status, "ready");
+  assert.equal(scheduleSync.school_year, "2026–2027");
+  assert.equal(scheduleSync.term_or_quarter, "Term 1");
+  assert.equal(scheduleSync.week_number, 2);
+  assert.equal(scheduleSync.grade_level, 5);
+  assert.equal(scheduleSync.items.length, 3);
+  assert.ok(scheduleSync.items.every((item) => item.learning_competency));
+  const unauthenticatedCompetencies = await fetch(`${baseUrl}/api/teacher-calendar/competencies`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      date: "2026-06-22",
+      gradeLevel: 5,
+      subject: "Mathematics 5",
+      week: 2,
+    }),
+  });
+  assert.equal(unauthenticatedCompetencies.status, 401);
+  const competenciesResponse = await request("/api/teacher-calendar/competencies", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      date: "2026-06-22",
+      gradeLevel: 5,
+      subject: "Mathematics 5",
+      week: 2,
+    }),
+  });
+  assert.equal(competenciesResponse.status, 200);
+  const competencies = await competenciesResponse.json();
+  assert.equal(competencies.status, "ready");
+  assert.equal(competencies.subject, "Mathematics");
+  assert.equal(competencies.week_number, 2);
+  assert.ok(competencies.records.some((record) => record.learning_competency === "Range competency"));
+  assert.ok(competencies.records.some((record) => record.topic === "Number Sense"));
+  const suspension = await request("/api/teacher-calendar/events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: "School Suspension - No Classes",
+      date: "2026-06-22",
+      startTime: "08:00",
+      endTime: "09:00",
+      notes: "",
+    }),
+  });
+  assert.equal(suspension.status, 201);
+  const resynchronizedResponse = await request("/api/teacher-calendar/schedule-sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      date: "2026-06-22",
+      gradeLevel: 5,
+      subjects: [{ subject: "Mathematics 5", days: [0, 1, 2] }],
+    }),
+  });
+  const resynchronized = await resynchronizedResponse.json();
+  assert.equal(resynchronized.status, "ready");
+  assert.ok(resynchronized.items.every((item) => item.date !== "2026-06-22"));
+  assert.equal(resynchronized.items[0].rescheduled_from, "2026-06-22");
+  const searchResponse = await request("/api/curriculum/search?q=Range%20competency");
+  assert.equal((await searchResponse.json())[0].id, 2);
+  assert.equal((await request("/api/curriculum?subject=1&term=1&week=0")).status, 400);
+  assert.equal((await request("/api/curriculum/subjects", { method: "POST" })).status, 405);
+  const savedLessonResponse = await request("/api/teacher-calendar/lessons", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      weekStart: "2026-11-09",
+      dayIndex: 0,
+      periodIndex: 1,
+      subject: "Mathematics 5",
+      week: "1",
+      day: "1",
+      learningCompetency: "Exact competency",
+      lessonTopic: "",
+      performanceTask: "",
+      curriculumRecordId: 1,
+      curriculumSubject: "Mathematics",
+      curriculumTerm: "First Term",
+      curriculumWeek: 2,
+    }),
+  });
+  assert.equal(savedLessonResponse.status, 200);
+  const savedLesson = await savedLessonResponse.json();
+  assert.equal(savedLesson.curriculumRecordId, 1);
+  assert.equal(savedLesson.curriculumTerm, "First Term");
+  assert.equal(savedLesson.curriculumWeek, 2);
+  const listedLessons = await request("/api/teacher-calendar/lessons?weekStart=2026-11-09");
+  assert.equal((await listedLessons.json())[0].curriculumSubject, "Mathematics");
+  const secondWeekLessonResponse = await request("/api/teacher-calendar/lessons", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      weekStart: "2026-11-16",
+      dayIndex: 1,
+      periodIndex: 2,
+      subject: "Science 5",
+      week: "2",
+      day: "2",
+      learningCompetency: "Second week competency",
+      lessonTopic: "",
+      performanceTask: "",
+    }),
+  });
+  assert.equal(secondWeekLessonResponse.status, 200);
+  const allLessonsResponse = await request("/api/teacher-calendar/lessons?all=true");
+  const allLessons = await allLessonsResponse.json();
+  assert.equal(allLessons.length, 2);
+  assert.deepEqual(allLessons.map((lesson) => lesson.weekStart), ["2026-11-09", "2026-11-16"]);
+  const clearLessonsResponse = await request("/api/teacher-calendar/lessons", { method: "DELETE" });
+  assert.deepEqual(await clearLessonsResponse.json(), { deleted: 2 });
+  assert.deepEqual(await (await request("/api/teacher-calendar/lessons?all=true")).json(), []);
+  const invalidLinkResponse = await request("/api/teacher-calendar/lessons", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...savedLesson, curriculumWeek: 4 }),
+  });
+  assert.equal(invalidLinkResponse.status, 400);
+});
+
 test("teacher calendar API serves holidays and teacher-owned task CRUD independently", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "teacher-calendar-api-"));
   const databasePath = path.join(directory, "portal.sqlite");
@@ -10208,6 +11298,53 @@ test("teacher calendar API serves holidays and teacher-owned task CRUD independe
   );
   assert.equal((await listedCompletedResponse.json())[0].isDone, true);
 
+  const lessonDetails = {
+    weekStart: "2026-11-09",
+    dayIndex: 0,
+    periodIndex: 4,
+    subject: "Araling Panlipunan 5",
+    week: "1",
+    day: "1",
+    learningCompetency: "Identify the major landforms of the Philippines.",
+    lessonTopic: "Landforms",
+    performanceTask: "Create a labeled map.",
+  };
+  const savedLessonResponse = await fetch(`${baseUrl}/api/teacher-calendar/lessons`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify(lessonDetails),
+  });
+  assert.equal(savedLessonResponse.status, 200);
+  const savedLesson = await savedLessonResponse.json();
+  assert.equal(savedLesson.lessonTopic, "Landforms");
+  const listedLessonsResponse = await fetch(
+    `${baseUrl}/api/teacher-calendar/lessons?weekStart=2026-11-09`,
+    { headers: { Cookie: cookie } },
+  );
+  assert.equal(listedLessonsResponse.status, 200);
+  assert.deepEqual(await listedLessonsResponse.json(), [
+    {
+      ...lessonDetails,
+      curriculumRecordId: null,
+      curriculumSubject: null,
+      curriculumTerm: null,
+      curriculumWeek: null,
+      updatedAt: savedLesson.updatedAt,
+    },
+  ]);
+  const invalidLessonResponse = await fetch(`${baseUrl}/api/teacher-calendar/lessons`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ ...lessonDetails, weekStart: "2026-11-10" }),
+  });
+  assert.equal(invalidLessonResponse.status, 400);
+  const invalidWeekLessonResponse = await fetch(`${baseUrl}/api/teacher-calendar/lessons`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ ...lessonDetails, week: "13" }),
+  });
+  assert.equal(invalidWeekLessonResponse.status, 400);
+
   const holidaysResponse = await fetch(`${baseUrl}/api/teacher-calendar/holidays?year=2026`, {
     headers: { Cookie: cookie },
   });
@@ -10271,6 +11408,10 @@ test("teacher calendar API serves holidays and teacher-owned task CRUD independe
     `${baseUrl}/api/teacher-calendar/events?from=2026-11-01&to=2026-11-30`,
   );
   assert.equal(unauthorizedResponse.status, 401);
+  const unauthorizedLessonsResponse = await fetch(
+    `${baseUrl}/api/teacher-calendar/lessons?weekStart=2026-11-09`,
+  );
+  assert.equal(unauthorizedLessonsResponse.status, 401);
 
   await fs.rm(calendarDatabasePath, { force: true });
   await fs.mkdir(calendarDatabasePath);

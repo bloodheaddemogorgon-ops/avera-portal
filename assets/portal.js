@@ -35,6 +35,7 @@
   var teacherSubjectSection="";
   var activeStudentSection="__all__";
   var pendingStudentSection="__all__";
+  var studentSectionPreferenceSaved=false;
   var clearRosterSection="__all__";
   var clearRosterStudentCount=0;
   var studentSectionLocked=false;
@@ -81,6 +82,10 @@
   var teacherProfileDetailsDirty=false;
   var teacherProfileBasicDirty=false;
   var teacherProfileSchoolDirty=false;
+  var teacherClassProgramDirty=false;
+  var teacherClassProgramCustomSubjects=[];
+  var teacherClassProgramSavedCustomSubjects=[];
+  var teacherClassProgramSubjectSelects=[];
   var teacherProfileSavedIdentity={name:"",email:"",classroomNumber:""};
   var teacherSubjectsDirty=false;
   var teacherSubjectsLocked=true;
@@ -95,7 +100,7 @@
   var gradeEditUpdating=false;
   var gradeLoadRequestId=0;
   var eClassDirty=false;
-  var appTheme="navy-gold";
+  var appTheme="light";
   var performanceModeEnabled=false;
   var performanceModeStorageError="";
   var customThemes=[
@@ -961,9 +966,7 @@
     var filter=$("studentSectionFilter");
     var previous=preferredSection||activeStudentSection||filter.value;
     filter.replaceChildren();
-    if(rosterStudents.length){
-      handledSections.forEach(function(section){filter.add(new Option(getSectionOptionLabel(section),section))});
-    }
+    handledSections.forEach(function(section){filter.add(new Option(getSectionOptionLabel(section),section))});
     var hasUnassignedStudents=rosterStudents.some(function(student){return !student.section});
     if(rosterStudents.length&&hasUnassignedStudents){
       filter.add(new Option("Unassigned","__unassigned__"));
@@ -977,6 +980,7 @@
     if(!canKeep){
       activeStudentSection=pendingStudentSection;
       studentSectionLocked=false;
+      studentSectionPreferenceSaved=false;
     }
     filter.value=studentSectionLocked?activeStudentSection:pendingStudentSection;
     updateSectionSelectionControls();
@@ -1017,6 +1021,32 @@
     return option?option.textContent:section;
   }
 
+  function studentSectionPreferenceKey(user){
+    if(!user||(!user.isAdmin&&user.role!=="teacher")||!user.id)return "";
+    return "gradePortalStudentSection:"+encodeURIComponent(user.id)+":"
+      +encodeURIComponent(user.activeClassId||user.id);
+  }
+
+  function readStudentSectionPreference(user){
+    var key=studentSectionPreferenceKey(user);
+    if(!key)return "";
+    try{
+      return window.localStorage.getItem(key)||"";
+    }catch(error){
+      throw new Error("The saved section could not be restored from browser storage: "+error.message);
+    }
+  }
+
+  function persistActiveStudentSection(){
+    var key=studentSectionPreferenceKey(currentUser);
+    if(!key)throw new Error("Sign in to save the selected section.");
+    try{
+      window.localStorage.setItem(key,activeStudentSection);
+    }catch(error){
+      throw new Error("The selected section could not be saved in browser storage: "+error.message);
+    }
+  }
+
   function updateClearStudentRosterButton(students){
     var section=$("studentSectionFilter").value;
     var count=filterStudentsForActiveSection(students,section).length;
@@ -1032,7 +1062,9 @@
     button.textContent=studentSectionLocked?"Change Section":"Apply Section";
     button.setAttribute("aria-pressed",String(studentSectionLocked));
     button.title=studentSectionLocked
-      ?"Section selection is applied. Choose Change Section to select another."
+      ?studentSectionPreferenceSaved
+        ?"Section selection is saved for this account. Choose Change Section to select another."
+        :"Section selection is applied for this session only."
       :"Apply and lock the selected section across the portal.";
   }
 
@@ -1649,6 +1681,12 @@
     var list=$("attendanceNoClassList");
     list.replaceChildren();
     var dates=result.noClassDates.slice().sort();
+    var holidayNames={};
+    var holidayRecords=result.nonWorkingHolidays
+      ||(result.nationalHolidays||[]).concat(result.localHolidays||[]);
+    holidayRecords.forEach(function(holiday){
+      holidayNames[holiday.date]=holiday.title;
+    });
     $("attendanceNoClassSummary").hidden=dates.length===0;
     dates.forEach(function(date){
       var item=document.createElement("li");
@@ -1657,9 +1695,30 @@
       item.appendChild(day);
       var reason=String(result.noClassReasons[date]||"").trim();
       var text=document.createElement("em");
-      text.textContent=" — "+(reason||"No reason entered");
+      text.textContent=" — "+(holidayNames[date]
+        ?"No Class – "+holidayNames[date]
+        :"No Class"+(reason?" – "+reason:""));
       item.appendChild(text);
       list.appendChild(item);
+    });
+  }
+
+  function attendanceHolidayTitle(result,date){
+    var holidayRecords=result.nonWorkingHolidays
+      ||(result.nationalHolidays||[]).concat(result.localHolidays||[]);
+    var holiday=holidayRecords.find(function(entry){return entry.date===date});
+    return holiday?holiday.title:"";
+  }
+
+  function noClassDisplayLabel(result,date){
+    var holidayTitle=attendanceHolidayTitle(result,date);
+    return holidayTitle?"No Class – "+holidayTitle:"NC";
+  }
+
+  function restoreAttendanceHeaderControls(){
+    $("attendanceHead").querySelectorAll(".attendance-day-type,.attendance-no-class-reason").forEach(function(input){
+      var date=input.parentElement.dataset.attendanceDate;
+      input.disabled=Boolean(attendanceData&&attendanceHolidayTitle(attendanceData,date));
     });
   }
 
@@ -1702,9 +1761,10 @@
       dayHeader.dataset.attendanceDate=date;
       dayHeader.textContent=String(Number(date.slice(-2)));
       dayHeader.title=new Date(date+"T00:00:00").toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
+      var holidayTitle=attendanceHolidayTitle(result,date);
       if(result.noClassDates.includes(date)){
         dayHeader.classList.add("attendance-no-class");
-        dayHeader.title+=" — Holiday/No Class"+(result.noClassReasons[date]?": "+result.noClassReasons[date]:"");
+        dayHeader.title+=" — "+noClassDisplayLabel(result,date);
       }
       if(date===todayDate){
         dayHeader.classList.add("attendance-today");
@@ -1718,12 +1778,18 @@
       secondHeaderRow.appendChild(weekdayHeader);
       var dayTypeCell=document.createElement("th");
       dayTypeCell.className="attendance-day-type-cell";
+      dayTypeCell.dataset.attendanceDate=date;
       var dayTypeSelect=document.createElement("select");
       dayTypeSelect.className="attendance-day-type";
-      dayTypeSelect.setAttribute("aria-label","Class schedule for "+new Date(date+"T00:00:00").toLocaleDateString(undefined,{month:"long",day:"numeric"}));
+      dayTypeSelect.setAttribute("aria-label","Class schedule for "
+        +new Date(date+"T00:00:00").toLocaleDateString(undefined,{month:"long",day:"numeric"})
+        +(holidayTitle?" — No Class – "+holidayTitle:""));
       dayTypeSelect.add(new Option("Class Day","class"));
-      dayTypeSelect.add(new Option("Holiday/No Class","no-class"));
+      var noClassOption=new Option("Holiday/No Class","no-class");
+      if(holidayTitle)noClassOption.textContent="No Class – "+holidayTitle;
+      dayTypeSelect.add(noClassOption);
       dayTypeSelect.value=result.noClassDates.includes(date)?"no-class":"class";
+      dayTypeSelect.disabled=Boolean(holidayTitle);
       dayTypeCell.appendChild(dayTypeSelect);
       var reasonInput=document.createElement("input");
       reasonInput.type="text";
@@ -1733,12 +1799,13 @@
       reasonInput.setAttribute("aria-label","Reason for no class on "+new Date(date+"T00:00:00").toLocaleDateString(undefined,{month:"long",day:"numeric"}));
       reasonInput.value=result.noClassReasons[date]||"";
       reasonInput.hidden=!result.noClassDates.includes(date);
+      reasonInput.disabled=Boolean(holidayTitle);
       dayTypeCell.appendChild(reasonInput);
       thirdHeaderRow.appendChild(dayTypeCell);
       reasonInput.addEventListener("input",function(){
         result.noClassReasons[date]=reasonInput.value;
         dayHeader.title=new Date(date+"T00:00:00").toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})
-          +" — Holiday/No Class"+(reasonInput.value.trim()?": "+reasonInput.value.trim():"");
+          +" — No Class"+(reasonInput.value.trim()?" – "+reasonInput.value.trim():"");
         attendanceDirty=true;
         renderNoClassSummary(result);
       });
@@ -1788,7 +1855,7 @@
           .forEach(function(cell){cell.classList.toggle("attendance-no-class-cell",isNoClass)});
         dayHeader.classList.toggle("attendance-no-class",isNoClass);
         dayHeader.title=new Date(date+"T00:00:00").toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})
-          +(isNoClass?" — Holiday/No Class":"");
+          +(isNoClass?" — No Class"+(reasonInput.value.trim()?" – "+reasonInput.value.trim():""):"");
         attendanceDirty=true;
         $("attendanceNotice").textContent="";
         $("attendanceNotice").classList.remove("error");
@@ -1909,12 +1976,12 @@
         cell.dataset.dayIndex=String(index);
         if(result.noClassDates.includes(date)){
           cell.classList.add("attendance-no-class-cell");
-          cell.textContent="NC";
+          cell.textContent=noClassDisplayLabel(result,date);
         }
         if(date===todayDate)cell.classList.add("attendance-today");
         if(!result.noClassDates.includes(date))cell.textContent=daily.Present?String(daily.Present):"";
         cell.title=result.noClassDates.includes(date)
-          ?"NC — No Class"
+          ?noClassDisplayLabel(result,date)
           :"Present: "+daily.Present+", Absent: "+daily.Absent+", Tardy: "+daily.Tardy;
         row.appendChild(cell);
       });
@@ -1946,9 +2013,9 @@
         if(result.dates[index]===todayDate)cell.classList.add("attendance-today");
         var isNoClass=result.noClassDates.includes(date);
         cell.classList.toggle("attendance-no-class-cell",isNoClass);
-        cell.textContent=isNoClass?"NC":(daily.Present?String(daily.Present):"");
+        cell.textContent=isNoClass?noClassDisplayLabel(result,date):(daily.Present?String(daily.Present):"");
         cell.title=isNoClass
-          ?"NC — No Class"
+          ?noClassDisplayLabel(result,date)
           :"Present: "+daily.Present+", Absent: "+daily.Absent+", Tardy: "+daily.Tardy;
       });
       var totals=totalsFor(students);
@@ -1960,6 +2027,7 @@
       groups.forEach(function(group){refreshSummaryRow(group.name,group.students)});
       refreshSummaryRow("COMBINED",rosterStudents);
       paintAttendanceSelects();
+      renderMonthlyAttendanceSummary(result);
     }
 
     groups.forEach(function(group){
@@ -1993,7 +2061,8 @@
         var noClassMark=document.createElement("span");
         noClassMark.className="attendance-no-class-mark";
         noClassMark.dataset.dayIndex=String(index);
-        noClassMark.textContent="NC";
+        noClassMark.textContent=noClassDisplayLabel(result,date);
+        noClassMark.title=noClassMark.textContent;
         noClassMark.hidden=!isNoClass;
         var select=document.createElement("select");
         select.className="attendance-day-select";
@@ -2129,6 +2198,7 @@
       appendSummaryRow($("attendanceRows"),group.name,group.students,"attendance-month-total");
     });
     appendSummaryRow($("attendanceTotals"),"COMBINED",rosterStudents,"attendance-daily-totals");
+    renderMonthlyAttendanceSummary(result);
     paintAttendanceSelects();
     filterAttendanceRows();
     window.requestAnimationFrame(positionAttendanceHeader);
@@ -2245,6 +2315,177 @@
     }).length;
   }
 
+  function calculateMonthlyAttendanceStats(result,schoolYear){
+    var month=result.month;
+    var noClassDates=new Set(Array.isArray(result.noClassDates)?result.noClassDates:[]);
+    var dates=Array.isArray(result.dates)?result.dates:[];
+    var classDates=dates.filter(function(date){
+      var weekday=new Date(date+"T00:00:00").getDay();
+      return date<=schoolYear.endDate&&weekday!==0&&weekday!==6&&!noClassDates.has(date);
+    });
+    var firstFriday=schoolYear.startDate;
+    while(new Date(firstFriday+"T00:00:00").getDay()!==5){
+      var nextDay=new Date(firstFriday+"T00:00:00");
+      nextDay.setDate(nextDay.getDate()+1);
+      firstFriday=nextDay.getFullYear()+"-"+String(nextDay.getMonth()+1).padStart(2,"0")+"-"+String(nextDay.getDate()).padStart(2,"0");
+    }
+    function eventsFor(student){
+      var events=(Array.isArray(student.statusEvents)?student.statusEvents:[]).filter(function(event){
+        return event.date.slice(0,7)!==month;
+      });
+      if(["NLS","Transferred Out","Transferred In"].includes(student.remarks)
+        &&typeof student.statusDate==="string"
+        &&student.statusDate.slice(0,7)===month){
+        events.push({status:student.remarks,date:student.statusDate});
+      }
+      events.sort(function(left,right){return left.date.localeCompare(right.date)});
+      return events;
+    }
+    function isActiveOn(student,date){
+      var events=eventsFor(student);
+      var active=true;
+      if(events.length&&events[0].status==="Transferred In"&&events[0].date>date)active=false;
+      for(var index=0;index<events.length;index++){
+        var event=events[index];
+        var effectiveDate=event.date;
+        if(event.status!=="Transferred In"){
+          var eventMonth=Number(event.date.slice(5,7));
+          var eventYear=Number(event.date.slice(0,4));
+          var nextMonth=new Date(Date.UTC(eventYear,eventMonth,1));
+          effectiveDate=nextMonth.toISOString().slice(0,10);
+        }
+        if(effectiveDate>date)break;
+        active=event.status==="Transferred In";
+      }
+      return active;
+    }
+    function isRegisteredOn(student,date){
+      var active=true;
+      var events=eventsFor(student);
+      if(events.length&&events[0].status==="Transferred In"&&events[0].date>date)active=false;
+      for(var index=0;index<events.length;index++){
+        var event=events[index];
+        if(event.date>date)break;
+        active=event.status==="Transferred In";
+      }
+      return active;
+    }
+    var monthEndDate=new Date(Number(month.slice(0,4)),Number(month.slice(5,7)),0);
+    var monthEnd=month+"-"+String(monthEndDate.getDate()).padStart(2,"0");
+    if(monthEnd>schoolYear.endDate)monthEnd=schoolYear.endDate;
+    var totals={
+      Male:{cutoff:0,late:0,registered:0,present:0,possible:0,absentFive:0,nls:0,transferredOut:0,transferredIn:0},
+      Female:{cutoff:0,late:0,registered:0,present:0,possible:0,absentFive:0,nls:0,transferredOut:0,transferredIn:0},
+      Total:{cutoff:0,late:0,registered:0,present:0,possible:0,absentFive:0,nls:0,transferredOut:0,transferredIn:0}
+    };
+    result.students.forEach(function(student){
+      var gender=String(student.gender||"").toLowerCase()==="male"?"Male"
+        :String(student.gender||"").toLowerCase()==="female"?"Female":"";
+      var groups=gender?[totals[gender],totals.Total]:[totals.Total];
+      var events=eventsFor(student);
+      if(isRegisteredOn(student,firstFriday))groups.forEach(function(group){group.cutoff+=1});
+      if(isRegisteredOn(student,monthEnd))groups.forEach(function(group){group.registered+=1});
+      var seenStatuses=new Set();
+      var countedLateEnrollment=false;
+      events.forEach(function(event){
+        if(event.date.slice(0,7)!==month||event.date>monthEnd)return;
+        if(event.status==="Transferred In"){
+          if(!seenStatuses.has(event.status)){
+            groups.forEach(function(group){group.transferredIn+=1});
+            seenStatuses.add(event.status);
+          }
+          if(event.date>firstFriday&&!countedLateEnrollment){
+            groups.forEach(function(group){group.late+=1});
+            countedLateEnrollment=true;
+          }
+          return;
+        }
+        if(seenStatuses.has(event.status))return;
+        seenStatuses.add(event.status);
+        if(event.status==="NLS"){
+          groups.forEach(function(group){group.nls+=1});
+        }else if(event.status==="Transferred Out"){
+          groups.forEach(function(group){group.transferredOut+=1});
+        }
+      });
+      var absentStreak=0;
+      var hadFiveConsecutiveAbsences=false;
+      dates.forEach(function(date,index){
+        var weekday=new Date(date+"T00:00:00").getDay();
+        if(date>schoolYear.endDate||weekday===0||weekday===6||noClassDates.has(date))return;
+        if(!isActiveOn(student,date)){
+          absentStreak=0;
+          return;
+        }
+        var status=student.attendance[index]||"";
+        groups.forEach(function(group){
+          group.possible+=1;
+          if(status==="Present"||status==="Tardy")group.present+=1;
+        });
+        if(status==="Absent"||status==="AbsentX"){
+          absentStreak+=1;
+          if(absentStreak>=5)hadFiveConsecutiveAbsences=true;
+        }else{
+          absentStreak=0;
+        }
+      });
+      if(hadFiveConsecutiveAbsences)groups.forEach(function(group){group.absentFive+=1});
+    });
+    return{days:classDates.length,totals:totals};
+  }
+
+  function renderMonthlyAttendanceSummary(result){
+    var range=attendanceSchoolYearRange();
+    var container=$("attendanceMonthSummaryRows");
+    if(!range||!result||!Array.isArray(result.students)){
+      container.replaceChildren();
+      $("attendanceMonthSummaryDays").textContent="—";
+      $("attendanceMonthSummaryPeriod").textContent="Summary for the selected month";
+      return;
+    }
+    var stats=calculateMonthlyAttendanceStats(result,range);
+    var monthDate=new Date(result.month+"-01T00:00:00");
+    $("attendanceMonthSummaryPeriod").textContent=monthDate.toLocaleDateString(undefined,{month:"long",year:"numeric"});
+    $("attendanceMonthSummaryDays").textContent=String(stats.days);
+    var rows=[
+      {label:"Enrolment as of the first Friday of the school year",key:"cutoff",groupStart:true,format:function(value){return String(value)}},
+      {label:"Late enrolment during the month",key:"late",format:function(value){return String(value)}},
+      {label:"Registered learners as of the end of the month",key:"registered",format:function(value){return String(value)}},
+      {label:"Percentage of enrolment at month-end",key:"enrolmentPercent",format:function(value){return value}},
+      {label:"Average daily attendance",key:"averageDaily",groupStart:true,format:function(value){return value}},
+      {label:"Attendance percentage for the month",key:"attendancePercent",format:function(value){return value}},
+      {label:"Learners with 5 consecutive days of absence",key:"absentFive",format:function(value){return String(value)}},
+      {label:"NLS",key:"nls",groupStart:true,format:function(value){return String(value)}},
+      {label:"Transferred out",key:"transferredOut",format:function(value){return String(value)}},
+      {label:"Transferred in",key:"transferredIn",format:function(value){return String(value)}}
+    ];
+    var body=document.createDocumentFragment();
+    rows.forEach(function(summaryRow){
+      var row=document.createElement("tr");
+      if(summaryRow.groupStart)row.className="attendance-month-summary-group-start";
+      var label=document.createElement("th");
+      label.scope="row";
+      label.textContent=summaryRow.label;
+      row.appendChild(label);
+      ["Male","Female","Total"].forEach(function(gender){
+        var figures=stats.totals[gender];
+        var value=figures[summaryRow.key];
+        if(summaryRow.key==="enrolmentPercent"){
+          value=figures.cutoff?Math.round(figures.registered/figures.cutoff*100)+"%":"—";
+        }else if(summaryRow.key==="averageDaily"){
+          value=stats.days?(figures.present/stats.days).toFixed(2).replace(/\.?0+$/,""):"—";
+        }else if(summaryRow.key==="attendancePercent"){
+          value=figures.possible?Math.round(figures.present/figures.possible*100)+"%":"—";
+        }
+        var cell=document.createElement("td");
+        cell.textContent=summaryRow.format(value);
+        row.appendChild(cell);
+      });
+      body.appendChild(row);
+    });
+    container.replaceChildren(body);
+  }
+
   function selectedAttendanceMonth(){
     return $("attendanceYear").value+"-"+String($("attendanceMonth").value).padStart(2,"0");
   }
@@ -2294,6 +2535,7 @@
     $("attendanceRows").replaceChildren();
     $("attendanceHead").replaceChildren();
     $("attendanceTotals").replaceChildren();
+    renderMonthlyAttendanceSummary(null);
     $("saveAttendance").disabled=true;
     $("clearAttendanceMonth").disabled=true;
     var schoolYear=attendanceSchoolYearRange();
@@ -5594,6 +5836,37 @@
     initializeDashboard();
   }
 
+  var workspacePageIds={
+    dashboard:"dashboardPage",
+    students:"studentsPage",
+    attendance:"attendancePage",
+    eClass:"eClassPage",
+    grades:"termGradesPage",
+    sf10:"sf10Page",
+    summary:"gradeSummaryPage",
+    assessmentMps:"assessmentMpsPage",
+    assessmentMpsSummary:"assessmentMpsSummaryPage",
+    assessmentDifficultyIndex:"assessmentDifficultyIndexPage",
+    assessmentItemAnalysis:"assessmentItemAnalysisPage",
+    assessmentLeastMastered:"assessmentLeastMasteredPage",
+    philIri:"philIriPage",
+    reading:"readingProgressPage",
+    rma:"rmaPage",
+    nutritionalStatus:"nutritionalStatusPage",
+    profile:"teacherProfilePage",
+    settings:"settingsPage",
+    tools:"toolsPage",
+  };
+  function focusContentSection(section){
+    if(!section)return;
+    var target=section.querySelector("h1,h2")||section;
+    if(!target.hasAttribute("tabindex"))target.setAttribute("tabindex","-1");
+    target.focus({preventScroll:true});
+  }
+  function focusWorkspacePage(page){
+    focusContentSection($(workspacePageIds[page]||"studentsPage"));
+  }
+
   function setActiveToolPanel(panelId){
     var selector=$("toolsSelector");
     selector.value=panelId;
@@ -5641,7 +5914,11 @@
       ||(showSf10&&!$("sf10Page").hidden)
       ||(page==="profile"&&!$("teacherProfilePage").hidden)
       ||(showSettings&&!$("settingsPage").hidden)
-      ||(showTools&&!$("toolsPage").hidden))return;
+      ||(showTools&&!$("toolsPage").hidden)){
+      $("workspace").scrollTop=0;
+      focusWorkspacePage(page);
+      return;
+    }
     refreshAttendanceYears();
     var showGrades=page==="grades";
     var showSummary=page==="summary";
@@ -5653,6 +5930,7 @@
       teacherProfileDetailsDirty=false;
       teacherProfileBasicDirty=false;
       teacherProfileSchoolDirty=false;
+      teacherClassProgramDirty=false;
       teacherSubjectsDirty=false;
       teacherPasswordDirty=false;
       $("teacherPasswordForm").reset();
@@ -5682,10 +5960,10 @@
         if(entry[1])$(entry[0]).setAttribute("aria-current","page");
         else $(entry[0]).removeAttribute("aria-current");
       });
-    closeSidebar();
     $("workspace").scrollTop=0;
     if(showProfile)$("teacherProfilePage").scrollTop=0;
     if(showSettings)$("settingsPage").scrollTop=0;
+    focusWorkspacePage(page);
     var pageLabels={
       dashboard:["GraceDesk","Dashboard"],
       students:["GraceDesk","Classroom dashboard"],
@@ -5738,11 +6016,9 @@
     else if(showSf10)loadSf10Roster();
     else if(showEClass)renderEClassTable();
     else if(showProfile){
-      $("teacherProfileTitle").focus({preventScroll:true});
       loadTeacherProfile();
     }
     else if(showSettings){
-      $("settingsTitle").focus({preventScroll:true});
       $("appearanceSetting").value=appTheme;
       $("settingsNotice").classList.remove("error");
       $("settingsNotice").textContent=appearanceStorageError;
@@ -8007,6 +8283,11 @@
       };
       $("teacherProfileGrade").value=result.grade||"";
       $("teacherProfileSection").value=result.section||"";
+      $("teacherProfileEligibility").value=result.eligibility||"";
+      $("teacherProfileEducationalQualification").value=result.educationalQualification||"";
+      $("teacherProfileFirstAppointmentDate").value=result.firstAppointmentDate||"";
+      $("teacherProfileLatestAppointmentDate").value=result.latestAppointmentDate||"";
+      updateTeacherLengthOfService();
       defaultStudentSection=result.section||"";
       defaultStudentGrade=result.grade||"";
       handledSections=Array.isArray(result.sectionsHandled)?result.sectionsHandled:(result.section?[result.section]:[]);
@@ -8042,6 +8323,8 @@
       $("teacherProfileDistrict").value=result.district||"";
       $("teacherProfileSchoolHead").value=result.schoolHead||"";
       $("teacherProfileSchoolHeadPosition").value=result.schoolHeadPosition||"";
+      $("teacherProfileDistrictSupervisor").value=result.districtSupervisor||"";
+      renderTeacherClassProgram(result.classProgram,result.classProgramSubjects,result.classProgramCustomSubjects);
       syncEnglishLessonPlanProfileFields();
       $("teacherProfileDisplayName").textContent=result.name;
       var initials=result.name.trim().split(/\s+/).slice(0,2).map(function(part){return part.charAt(0).toUpperCase()}).join("")||"T";
@@ -8052,6 +8335,7 @@
       teacherProfileDetailsDirty=false;
       teacherProfileBasicDirty=false;
       teacherProfileSchoolDirty=false;
+      teacherClassProgramDirty=false;
       setTeacherProfilePhoto(result.hasPhoto);
       setTeacherSchoolLogo(result.hasSchoolLogo);
     }catch(error){
@@ -8552,9 +8836,11 @@
     rosterParents=[];
     mpsLearners=[];
     mpsReportContext="";
-    activeStudentSection="__all__";
-    pendingStudentSection="__all__";
-    studentSectionLocked=false;
+    var savedStudentSection=readStudentSectionPreference(user);
+    activeStudentSection=savedStudentSection||"__all__";
+    pendingStudentSection=activeStudentSection;
+    studentSectionLocked=Boolean(savedStudentSection);
+    studentSectionPreferenceSaved=studentSectionLocked;
     document.documentElement.dataset.role=user.role;
     document.body.classList.add("portal-active");
     $("authCard").hidden=true;
@@ -8678,6 +8964,9 @@
         $("teacherProfileSchoolYear").value=profile.schoolYear||"";
         $("teacherProfileFirstDayOfSchool").value=profile.firstDayOfSchool||"";
         $("teacherProfileEndOfSchoolYear").value=profile.endOfSchoolYear||"";
+        $("teacherProfileFirstAppointmentDate").value=profile.firstAppointmentDate||"";
+        $("teacherProfileLatestAppointmentDate").value=profile.latestAppointmentDate||"";
+        updateTeacherLengthOfService();
         refreshAttendanceYears();
         availableSubjects=profile.availableSubjects||[];
         configureGradeSubjects(profile.gradeSubjects);
@@ -8746,6 +9035,7 @@
       if(section)section.hidden=!selected;
       if(selected)button.setAttribute("aria-current","page");
       else button.removeAttribute("aria-current");
+      if(selected)focusContentSection(section);
     });
   }
 
@@ -8815,7 +9105,6 @@
       if(button.dataset.parentTarget==="parentReadingSection"){
         refreshParentPortalData($("refreshParentReading"),"Reading progress refreshed.");
       }
-      closeSidebar();
     };
   });
   $("refreshParentAttendance").onclick=function(){
@@ -8841,11 +9130,27 @@
     if(currentUser&&currentUser.role==="parent")refreshParentPortalData(null);
   });
 
+  var sidebarMobileQuery=window.matchMedia("(max-width: 760px)");
+  function setSidebarOpen(isOpen){
+    var portal=$("portal");
+    var open=Boolean(isOpen);
+    if(sidebarMobileQuery.matches){
+      portal.classList.toggle("sidebar-collapsed",!open);
+      portal.classList.toggle("sidebar-open",open);
+    }else{
+      portal.classList.remove("sidebar-open");
+      portal.classList.toggle("sidebar-collapsed",!open);
+    }
+    $("sidebar").inert=!open;
+    var menuToggle=$("menuToggle");
+    var label=open?"Hide sidebar":"Expand sidebar";
+    menuToggle.setAttribute("aria-expanded",String(open));
+    menuToggle.setAttribute("aria-label",label);
+    menuToggle.setAttribute("title",label);
+    menuToggle.querySelector(".sr-only").textContent=label;
+  }
   function closeSidebar(){
-    $("portal").classList.remove("sidebar-open");
-    $("portal").classList.remove("sidebar-collapsed");
-    $("menuToggle").setAttribute("aria-expanded","false");
-    $("menuToggle").setAttribute("aria-label","Open navigation menu");
+    setSidebarOpen(false);
   }
 
   function openStudentDialog(){
@@ -8858,31 +9163,28 @@
     $("studentDialog").showModal();
   }
 
+  setSidebarOpen(!sidebarMobileQuery.matches);
+  sidebarMobileQuery.addEventListener("change",function(){
+    var isOpen=$("portal").classList.contains("sidebar-open")
+      ||!$("portal").classList.contains("sidebar-collapsed");
+    setSidebarOpen(isOpen);
+  });
   $("menuToggle").onclick=function(){
-    var isMobile=window.matchMedia("(max-width: 760px)").matches;
-    var isOpen;
-    var isExpanded;
-    if(isMobile){
-      $("portal").classList.remove("sidebar-collapsed");
-      isOpen=$("portal").classList.toggle("sidebar-open");
-      isExpanded=isOpen;
-    }else{
-      $("portal").classList.remove("sidebar-open");
-      isOpen=$("portal").classList.toggle("sidebar-collapsed");
-      isExpanded=!isOpen;
-    }
-    $("menuToggle").setAttribute("aria-expanded",String(isExpanded));
-    $("menuToggle").setAttribute("aria-label",isOpen
-      ?(isMobile?"Close navigation menu":"Show navigation menu")
-      :"Open navigation menu");
+    var isOpen=$("portal").classList.contains("sidebar-open")
+      ||!$("portal").classList.contains("sidebar-collapsed");
+    setSidebarOpen(!isOpen);
   };
-  $("sidebarScrim").onclick=closeSidebar;
+  $("sidebarScrim").onclick=function(){
+    closeSidebar();
+    $("menuToggle").focus();
+  };
   $("adminActiveClass").onchange=async function(){
     if(!currentUser||!currentUser.isAdmin)return;
     var classId=this.value;
     var previousClassId=currentUser.activeClassId;
     this.disabled=true;
     try{
+      var savedStudentSection=readStudentSectionPreference(Object.assign({},currentUser,{activeClassId:classId}));
       var activeClass=await api("/api/admin/active-class",{
         method:"PUT",
         headers:{"Content-Type":"application/json"},
@@ -8890,6 +9192,10 @@
       });
       var session=await api("/api/auth/session");
       currentUser.activeClassId=activeClass.classId;
+      activeStudentSection=savedStudentSection||"__all__";
+      pendingStudentSection=activeStudentSection;
+      studentSectionLocked=Boolean(savedStudentSection);
+      studentSectionPreferenceSaved=studentSectionLocked;
       currentUser.classCode=session.user.classCode;
       $("classSummary").textContent=currentUser.classCode
         ?"Class code for parents: "+currentUser.classCode
@@ -10281,13 +10587,31 @@
       initialized:false,
       loading:false,
       currentDate:new Date(),
+      mode:"school-year",
       view:"month",
+      showSaturday:false,
+      selectedScheduleTerm:"",
       tasks:[],
       holidays:[],
       schoolCalendar:null,
       schoolCalendarRequest:null,
       loadedHolidayYear:null,
       profileDistrict:"",
+      teacherProfile:null,
+      profileError:"",
+      scheduleLessons:Object.create(null),
+      scheduleLessonDrafts:Object.create(null),
+      scheduleLessonWeekStart:"",
+      scheduleLessonStatus:"idle",
+      scheduleLessonError:"",
+      scheduleLessonLoadSequence:0,
+      scheduleLessonSaveOperations:[],
+      scheduleLessonSaveGeneration:0,
+      savedYearLessons:[],
+      savedYearLessonsLoadSequence:0,
+      scheduleSyncRequestSequence:0,
+      schedulePeriods:[],
+      scheduleVisibleDays:5,
       loadSequence:0,
       activeTaskId:null,
       selectedDate:""
@@ -10545,7 +10869,7 @@
         title.textContent=holiday.title;
         var kind=document.createElement("span");
         kind.className="topbar-calendar-holiday-kind"+(holiday.kind==="local"?" is-local":"");
-        kind.textContent=holiday.kind==="local"?"Local":"Official";
+        kind.textContent=holiday.kind==="local"?"Local":holiday.isNonWorking?"No Class":"Official";
         item.append(date,title,kind);
         holidayList.appendChild(item);
       });
@@ -10783,7 +11107,18 @@
     function calendarVisibleRange(){
       var start;
       var end;
-      if(calendarState.view==="week"){
+      if(calendarState.view==="year"){
+        var firstSchoolDate=calendarState.schoolCalendar&&calendarState.schoolCalendar.firstDay;
+        var lastSchoolDate=calendarState.schoolCalendar&&calendarState.schoolCalendar.lastDay;
+        var activeDate=calendarDateIso(calendarState.currentDate);
+        if(firstSchoolDate&&lastSchoolDate&&activeDate>=firstSchoolDate&&activeDate<=lastSchoolDate){
+          start=calendarDateFromIso(firstSchoolDate);
+          end=calendarDateFromIso(lastSchoolDate);
+        }else{
+          start=new Date(calendarState.currentDate.getFullYear(),0,1,12);
+          end=new Date(calendarState.currentDate.getFullYear(),11,31,12);
+        }
+      }else if(calendarState.view==="week"){
         start=new Date(calendarState.currentDate);
         start.setDate(start.getDate()-start.getDay());
         start.setHours(12,0,0,0);
@@ -10798,6 +11133,14 @@
       return {start:start,end:end,from:calendarDateIso(start),to:calendarDateIso(end)};
     }
     function calendarPeriodLabel(range){
+      if(calendarState.view==="year"){
+        var firstSchoolDate=calendarState.schoolCalendar&&calendarState.schoolCalendar.firstDay;
+        var lastSchoolDate=calendarState.schoolCalendar&&calendarState.schoolCalendar.lastDay;
+        if(firstSchoolDate&&lastSchoolDate&&range.from===firstSchoolDate&&range.to===lastSchoolDate){
+          return "SY "+calendarState.schoolCalendar.schoolYear;
+        }
+        return String(calendarState.currentDate.getFullYear());
+      }
       if(calendarState.view==="month"){
         return calendarDateLabel(calendarState.currentDate,{month:"long",year:"numeric"});
       }
@@ -10875,7 +11218,7 @@
         "instructional-block":"Instructional block",
         "end-of-term-block":"End-of-term block",
         examination:"Examination",
-        assessment:"Assessment",
+        assessment:"",
         break:"School break",
         training:"Training",
         "school-event":"DepEd activity",
@@ -10925,6 +11268,7 @@
       var now=new Date();
       $("teacherCalendarClockTime").textContent=calendarDateLabel(now,{hour:"numeric",minute:"2-digit",second:"2-digit"});
       $("teacherCalendarClockDate").textContent=calendarDateLabel(now,{weekday:"long",year:"numeric",month:"long",day:"numeric"});
+      if(calendarState.mode==="class-schedule")updateTeacherScheduleNowIndicator();
     }
     function calendarMunicipalityMatches(district){
       var normalized=String(district||"").trim().toLocaleLowerCase();
@@ -10938,44 +11282,78 @@
     }
     function loadTeacherCalendar(){
       calendarState.loading=true;
+      if(calendarState.mode==="class-schedule"){
+        $("teacherScheduleStatus").textContent="Loading your saved Class Program…";
+        if(!calendarState.teacherProfile)renderTeacherClassSchedule();
+      }
       var range=calendarVisibleRange();
       $("teacherCalendarGridViewLabel").textContent=
-        (calendarState.view==="week"?"Week: ":"Month: ")+calendarPeriodLabel(range);
+        (calendarState.view==="week"?"Week: ":calendarState.view==="year"?"Year: ":"Month: ")+calendarPeriodLabel(range);
       var requestSequence=++calendarState.loadSequence;
       var startUpMessages=[];
       var initializeProfile=calendarState.initialized?Promise.resolve():api("/api/teacher/profile").then(function(profile){
+        calendarState.teacherProfile=profile;
+        calendarState.profileError="";
         calendarState.profileDistrict=profile.district||"";
         var matchedMunicipality=calendarMunicipalityMatches(calendarState.profileDistrict);
         if(matchedMunicipality)$("teacherCalendarMunicipality").value=matchedMunicipality;
       }).catch(function(error){
+        calendarState.teacherProfile=null;
+        calendarState.profileError=error.message;
         startUpMessages.push("Teacher profile could not be loaded; choose a municipality manually. "+error.message);
       }).finally(function(){calendarState.initialized=true});
       if(!calendarClockTimer){
         updateTeacherCalendarClock();
         calendarClockTimer=window.setInterval(updateTeacherCalendarClock,1000);
       }
-      $("teacherCalendarPeriod").textContent="Loading calendar…";
+      $("teacherCalendarPeriod").textContent=calendarState.mode==="class-schedule"
+        ?calendarSchedulePeriodLabel()
+        :"Loading calendar…";
       Promise.resolve(initializeProfile).then(async function(){
-        $("teacherCalendarPeriod").textContent=calendarPeriodLabel(range);
-        var errors=startUpMessages.slice();
-        var holidayBundle=null;
-        calendarState.tasks=[];
-        if(calendarState.loadedHolidayYear!==calendarState.currentDate.getFullYear()){
-          calendarState.holidays=[];
-          calendarState.loadedHolidayYear=null;
+        var schoolCalendarResult=await Promise.allSettled([loadTeacherSchoolCalendar()]);
+        if(requestSequence!==calendarState.loadSequence)return;
+        if(schoolCalendarResult[0].status==="rejected"){
+          $("teacherCalendarSchoolYearSummary").textContent="DepEd school-calendar dates could not be loaded.";
         }
+        range=calendarVisibleRange();
+        $("teacherCalendarGridViewLabel").textContent=
+          (calendarState.view==="week"?"Week: ":calendarState.view==="year"?"Year: ":"Month: ")+calendarPeriodLabel(range);
+        $("teacherCalendarPeriod").textContent=calendarState.mode==="class-schedule"
+          ?calendarSchedulePeriodLabel()
+          :calendarPeriodLabel(range);
+        var errors=startUpMessages.slice();
+        if(schoolCalendarResult[0].status==="rejected"){
+          errors.push("DepEd school-calendar dates could not be loaded. "+schoolCalendarResult[0].reason.message);
+        }
+        calendarState.tasks=[];
+        calendarState.holidays=[];
+        calendarState.loadedHolidayYear=null;
+        var holidayYears=[];
+        var firstHolidayYear=range.start.getFullYear();
+        var lastHolidayYear=range.end.getFullYear();
+        if(calendarState.view!=="year"){
+          firstHolidayYear=calendarState.currentDate.getFullYear();
+          lastHolidayYear=calendarState.currentDate.getFullYear();
+        }
+        for(var holidayYear=firstHolidayYear;holidayYear<=lastHolidayYear;holidayYear++)holidayYears.push(holidayYear);
         var results=await Promise.allSettled([
-          api("/api/teacher-calendar/events?from="+encodeURIComponent(range.from)+"&to="+encodeURIComponent(range.to)),
-          api("/api/teacher-calendar/holidays?year="+calendarState.currentDate.getFullYear()),
-          loadTeacherSchoolCalendar()
-        ]);
+          api("/api/teacher-calendar/events?from="+encodeURIComponent(range.from)+"&to="+encodeURIComponent(range.to))
+        ].concat(holidayYears.map(function(year){
+          return api("/api/teacher-calendar/holidays?year="+year);
+        })));
         if(requestSequence!==calendarState.loadSequence)return;
         if(results[0].status==="fulfilled")calendarState.tasks=results[0].value;
         else errors.push("Tasks could not be loaded. "+results[0].reason.message);
-        if(results[1].status==="fulfilled"){
-          holidayBundle=results[1].value;
-          calendarState.holidays=holidayBundle.holidays;
-          calendarState.loadedHolidayYear=holidayBundle.year;
+        var holidayBundles=[];
+        holidayYears.forEach(function(year,index){
+          var result=results[index+1];
+          if(result.status==="fulfilled"){
+            var holidayBundle=result.value;
+            holidayBundles.push(holidayBundle);
+            calendarState.holidays=calendarState.holidays.concat(holidayBundle.holidays);
+            if(holidayBundle.year===calendarState.currentDate.getFullYear()){
+              calendarState.loadedHolidayYear=holidayBundle.year;
+            }
           miniCalendarHolidayCache.set(holidayBundle.year,holidayBundle.holidays);
           if(miniCalendarDate.getFullYear()===holidayBundle.year){
             miniCalendarHolidays=holidayBundle.holidays;
@@ -10984,20 +11362,16 @@
               ||"Official: "+holidayBundle.sync.national.sourceName+". Local: "+holidayBundle.sync.local.sourceName+".");
           }
           if(holidayBundle.sync.national.warning)errors.push(holidayBundle.sync.national.warning);
-        }else{
-          calendarState.holidays=[];
-          calendarState.loadedHolidayYear=null;
-          errors.push("Holidays could not be loaded. "+results[1].reason.message);
-        }
-        if(results[2].status==="rejected"){
-          $("teacherCalendarSchoolYearSummary").textContent="DepEd school-calendar dates could not be loaded.";
-          errors.push("DepEd school-calendar dates could not be loaded. "+results[2].reason.message);
-        }
+          }else errors.push("Holidays for "+year+" could not be loaded. "+result.reason.message);
+        });
+        if(!holidayYears.includes(calendarState.currentDate.getFullYear()))calendarState.loadedHolidayYear=null;
         renderTeacherCalendar(range);
         var statusMessage=errors.join(" ");
-        if(!statusMessage&&holidayBundle){
-          statusMessage="National holidays: "+holidayBundle.sync.national.sourceName+
-            ". Local observances: "+holidayBundle.sync.local.sourceName+".";
+        if(!statusMessage&&holidayBundles.length){
+          var nationalSources=Array.from(new Set(holidayBundles.map(function(bundle){return bundle.sync.national.sourceName})));
+          var localSources=Array.from(new Set(holidayBundles.map(function(bundle){return bundle.sync.local.sourceName})));
+          statusMessage="National holidays: "+nationalSources.join(", ")+
+            ". Local observances: "+localSources.join(", ")+".";
         }
         calendarSetStatus(statusMessage,errors.length>0);
       }).catch(function(error){
@@ -11005,7 +11379,10 @@
           calendarSetStatus("Calendar could not be loaded. "+error.message,true);
         }
       }).finally(function(){
-        if(requestSequence===calendarState.loadSequence)calendarState.loading=false;
+        if(requestSequence===calendarState.loadSequence){
+          calendarState.loading=false;
+          if(calendarState.mode==="class-schedule")renderTeacherClassSchedule();
+        }
       });
     }
     function renderTeacherCalendar(range){
@@ -11038,6 +11415,13 @@
           });
         });
       }
+      if(calendarState.view==="year"){
+        renderTeacherCalendarYear(holidaysByDate,schoolActivitiesByDate,tasksByDate);
+        $("teacherCalendarPeriod").textContent=calendarPeriodLabel(range);
+        return;
+      }
+      calendarGrid.classList.remove("teacher-calendar-grid--year");
+      calendarGrid.parentElement.querySelector(".teacher-calendar-weekdays").hidden=false;
       var days=calendarState.view==="month"?42:7;
       $("teacherCalendarPeriod").textContent=calendarPeriodLabel(range);
       calendarGrid.replaceChildren();
@@ -11078,8 +11462,9 @@
             return activity.title+" ("+activityDates+")";
           });
           var activitySummary="DepEd schedule: "+schoolActivityLabels.join("; ");
-          if(schoolActivityIndicators.length){
-            activitySummary+="; Indicators: "+schoolActivityIndicators.map(calendarSchoolActivityIndicatorLabel).join(", ");
+          var indicatorLabels=schoolActivityIndicators.map(calendarSchoolActivityIndicatorLabel).filter(Boolean);
+          if(indicatorLabels.length){
+            activitySummary+="; Indicators: "+indicatorLabels.join(", ");
           }
           cell.title=activitySummary;
           cell.setAttribute("aria-label",cell.getAttribute("aria-label")+"; "+activitySummary);
@@ -11107,9 +11492,11 @@
           var indicatorList=document.createElement("div");
           indicatorList.className="teacher-calendar-day-indicators";
           schoolActivityIndicators.forEach(function(kind){
+            var indicatorLabel=calendarSchoolActivityIndicatorLabel(kind);
+            if(!indicatorLabel) return;
             var indicator=document.createElement("span");
             indicator.className="teacher-calendar-day-indicator teacher-calendar-day-indicator--"+kind;
-            indicator.textContent=calendarSchoolActivityIndicatorLabel(kind);
+            indicator.textContent=indicatorLabel;
             indicatorList.appendChild(indicator);
           });
           cell.appendChild(indicatorList);
@@ -11120,9 +11507,13 @@
         holidayItems.forEach(function(holiday){
           var holidayItem=document.createElement("div");
           holidayItem.className="teacher-calendar-item teacher-calendar-item--"+(holiday.kind==="local"?"local":"official");
-          holidayItem.textContent=(holiday.kind==="local"?"Local · ":"Official · ")+holiday.title;
+          holidayItem.textContent=holiday.kind==="official"&&holiday.isNonWorking
+            ?"No Class – "+holiday.title
+            :(holiday.kind==="local"?"Local · ":"Official · ")+holiday.title;
           holidayItem.title=holiday.title+" — "+holiday.holidayType+"; "+holiday.sourceName;
-          holidayItem.setAttribute("aria-label",holiday.title+", "+holiday.kind+" holiday, "+holiday.holidayType);
+          holidayItem.setAttribute("aria-label",holiday.kind==="official"&&holiday.isNonWorking
+            ?"No Class – "+holiday.title
+            :holiday.title+", "+holiday.kind+" holiday, "+holiday.holidayType);
           itemList.appendChild(holidayItem);
         });
         schoolActivities.forEach(function(entry){
@@ -11171,6 +11562,1309 @@
         calendarGrid.appendChild(cell);
       }
     }
+    function renderTeacherCalendarYear(holidaysByDate,schoolActivitiesByDate,tasksByDate){
+      var range=calendarVisibleRange();
+      var weekdayNames=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+      calendarGrid.replaceChildren();
+      calendarGrid.classList.add("teacher-calendar-grid--year");
+      calendarGrid.parentElement.querySelector(".teacher-calendar-weekdays").hidden=true;
+      var monthDate=new Date(range.start.getFullYear(),range.start.getMonth(),1,12);
+      var finalMonth=new Date(range.end.getFullYear(),range.end.getMonth(),1,12);
+      while(monthDate<=finalMonth){
+        var monthYear=monthDate.getFullYear();
+        var monthIndex=monthDate.getMonth();
+        var month=document.createElement("section");
+        month.className="teacher-calendar-year-month";
+        month.setAttribute("aria-label",calendarDateLabel(monthDate,{month:"long",year:"numeric"}));
+        var heading=document.createElement("h4");
+        heading.textContent=calendarDateLabel(monthDate,{month:"long"});
+        month.appendChild(heading);
+        var monthGrid=document.createElement("div");
+        monthGrid.className="teacher-calendar-year-days";
+        monthGrid.setAttribute("role","grid");
+        weekdayNames.forEach(function(weekday){
+          var weekdayLabel=document.createElement("span");
+          weekdayLabel.className="teacher-calendar-year-weekday";
+          weekdayLabel.textContent=weekday;
+          weekdayLabel.setAttribute("aria-hidden","true");
+          monthGrid.appendChild(weekdayLabel);
+        });
+        var firstDate=new Date(monthYear,monthIndex,1,12);
+        firstDate.setDate(firstDate.getDate()-firstDate.getDay());
+        for(var dayOffset=0;dayOffset<42;dayOffset++){
+          var date=new Date(firstDate);
+          date.setDate(firstDate.getDate()+dayOffset);
+          var isoDate=calendarDateIso(date);
+          var inMonth=date.getFullYear()===monthYear&&date.getMonth()===monthIndex;
+          var holidayItems=holidaysByDate.get(isoDate)||[];
+          var activityItems=schoolActivitiesByDate.get(isoDate)||[];
+          var taskItems=tasksByDate.get(isoDate)||[];
+          var dayButton=document.createElement("button");
+          dayButton.className="teacher-calendar-year-date";
+          dayButton.type="button";
+          dayButton.textContent=String(date.getDate());
+          dayButton.disabled=!inMonth;
+          if(!inMonth){
+            dayButton.classList.add("is-outside");
+            dayButton.setAttribute("aria-hidden","true");
+            dayButton.tabIndex=-1;
+          }else{
+            dayButton.setAttribute("aria-label",calendarDateLabel(date,{weekday:"long",month:"long",day:"numeric",year:"numeric"})
+              +(holidayItems.length?"; "+holidayItems.map(function(item){return item.title}).join(", "):"")
+              +(activityItems.length?"; "+activityItems.map(function(item){return item.activity.title}).join(", "):"")
+              +(taskItems.length?"; "+taskItems.map(function(item){return item.title}).join(", "):""));
+            if(isoDate===calendarDateIso(new Date()))dayButton.classList.add("is-today");
+            if(isoDate===calendarState.selectedDate)dayButton.classList.add("is-selected");
+            var markerKinds=[];
+            if(holidayItems.some(function(item){return item.kind==="official"}))markerKinds.push("calendar-legend-official");
+            if(holidayItems.some(function(item){return item.kind==="local"}))markerKinds.push("calendar-legend-local");
+            if(activityItems.length)markerKinds.push("calendar-legend-deped");
+            if(taskItems.length)markerKinds.push("calendar-legend-task");
+            if(markerKinds.length){
+              var markers=document.createElement("span");
+              markers.className="teacher-calendar-year-markers";
+              markers.setAttribute("aria-hidden","true");
+              markerKinds.forEach(function(kind){
+                var marker=document.createElement("i");
+                marker.className=kind;
+                markers.appendChild(marker);
+              });
+              dayButton.appendChild(markers);
+            }
+            dayButton.addEventListener("click",function(selectedDate){return function(){
+              calendarState.selectedDate=selectedDate;
+              calendarState.currentDate=calendarDateFromIso(selectedDate);
+              calendarState.view="month";
+              updateTeacherCalendarViewButtons();
+              loadTeacherCalendar();
+            }}(isoDate));
+          }
+          monthGrid.appendChild(dayButton);
+        }
+        month.appendChild(monthGrid);
+        calendarGrid.appendChild(month);
+        monthDate=new Date(monthYear,monthIndex+1,1,12);
+      }
+    }
+    function calendarScheduleWeekStart(){
+      return calendarScheduleWeekStartFor(calendarState.currentDate);
+    }
+    function calendarScheduleWeekStartFor(date){
+      var start=new Date(date);
+      start.setDate(start.getDate()-((start.getDay()+6)%7));
+      start.setHours(12,0,0,0);
+      return start;
+    }
+    function calendarScheduleWeekOffset(){
+      var viewedWeek=calendarDateIso(calendarScheduleWeekStart());
+      var currentWeek=calendarDateIso(calendarScheduleWeekStartFor(new Date()));
+      return Math.round((Date.parse(viewedWeek+"T00:00:00Z")-Date.parse(currentWeek+"T00:00:00Z"))/604800000);
+    }
+    function updateTeacherScheduleWeekControls(){
+      var offset=calendarScheduleWeekOffset();
+      $("teacherSchedulePreviewWeek").setAttribute("aria-pressed",String(offset===-1));
+      $("teacherScheduleCurrentWeek").setAttribute("aria-pressed",String(offset===0));
+      $("teacherScheduleNextWeek").setAttribute("aria-pressed",String(offset===1));
+      $("teacherCalendarPrevious").disabled=offset<=-1;
+      $("teacherCalendarNext").disabled=offset>=1;
+    }
+    function setTeacherScheduleWeek(offset){
+      var weekStart=calendarScheduleWeekStartFor(new Date());
+      weekStart.setDate(weekStart.getDate()+Math.max(-1,Math.min(1,offset))*7);
+      calendarState.currentDate=weekStart;
+      $("teacherCalendarPeriod").textContent=calendarSchedulePeriodLabel();
+      updateTeacherScheduleWeekControls();
+      renderTeacherClassSchedule();
+    }
+    function calendarSchedulePeriodLabel(){
+      var start=calendarScheduleWeekStart();
+      var end=new Date(start);
+      end.setDate(end.getDate()+(calendarState.showSaturday?5:4));
+      return calendarDateLabel(start,{month:"short",day:"numeric"})
+        +" – "+calendarDateLabel(end,{month:"short",day:"numeric",year:"numeric"});
+    }
+    function calendarTeacherScheduleBlocks(profile){
+      if(!profile||!Array.isArray(profile.classProgram)||!profile.classProgram.length)return [];
+      var periods=profile.classProgram;
+      var rows=Array.prototype.slice.call(document.querySelectorAll(".class-program-table tr")).filter(function(row){
+        return row.querySelector(".class-program-subject-cell");
+      });
+      if(rows.length!==periods.length){
+        throw new Error("The saved Class Program does not match the available schedule periods.");
+      }
+      var savedSubjects=Array.isArray(profile.classProgramSubjects)?profile.classProgramSubjects:[];
+      var subjectIndex=0;
+      var blocks=[];
+      var schedulePeriods=[];
+      rows.forEach(function(row,periodIndex){
+        var period=periods[periodIndex];
+        var start=period&&parseTeacherClassProgramTime(period.start);
+        var end=period&&parseTeacherClassProgramTime(period.end);
+        if(!start||!end||end.minutes<=start.minutes){
+          throw new Error("Period "+(periodIndex+1)+" has an invalid time range.");
+        }
+        var dayIndex=0;
+        var periodHasScheduleSubjects=false;
+        var periodCells=[];
+        Array.prototype.forEach.call(row.querySelectorAll(".class-program-subject-cell"),function(cell){
+          var select=cell.querySelector("select.class-program-subject");
+          var subject=select&&select.value!==classProgramManualSubjectValue
+            ?select.value
+            :savedSubjects[subjectIndex]||cell.dataset.subject||"";
+          subjectIndex++;
+          subject=subject.trim();
+          periodCells.push({cell:cell,subject:subject});
+          if(subject&&!/^flag\s+raising(?:\s+ceremony)?$/i.test(subject))periodHasScheduleSubjects=true;
+        });
+        if(periodHasScheduleSubjects){
+          schedulePeriods.push({
+            index:periodIndex,
+            start:start.minutes,
+            end:end.minutes,
+            startLabel:formatTeacherClassProgramTime(start.value),
+            endLabel:formatTeacherClassProgramTime(end.value)
+          });
+        }
+        dayIndex=0;
+        periodCells.forEach(function(periodCell){
+          var cell=periodCell.cell;
+          var subject=periodCell.subject;
+          var daySpan=Math.max(1,Number(cell.colSpan)||1);
+          for(var dayOffset=0;dayOffset<daySpan&&dayIndex+dayOffset<5;dayOffset++){
+            if(/^flag\s+raising(?:\s+ceremony)?$/i.test(subject))continue;
+            if(!subject.trim())continue;
+            blocks.push({
+              periodIndex:periodIndex,
+              day:dayIndex+dayOffset,
+              subject:subject.trim(),
+              start:start.minutes,
+              end:end.minutes,
+              startLabel:formatTeacherClassProgramTime(start.value),
+              endLabel:formatTeacherClassProgramTime(end.value),
+              teacher:profile.name||"Teacher not set",
+              gradeSection:[profile.grade,profile.section].filter(Boolean).join(" · ")||"Class not set",
+              room:profile.classroomNumber||"Room not set",
+              conflict:false
+            });
+          }
+          dayIndex+=daySpan;
+        });
+      });
+      var byDay=new Map();
+      blocks.forEach(function(block){
+        if(!byDay.has(block.day))byDay.set(block.day,[]);
+        byDay.get(block.day).push(block);
+      });
+      var conflicts=0;
+      byDay.forEach(function(dayBlocks){
+        dayBlocks.sort(function(left,right){return left.start-right.start});
+        for(var blockIndex=0;blockIndex<dayBlocks.length;blockIndex++){
+          for(var nextIndex=blockIndex+1;nextIndex<dayBlocks.length;nextIndex++){
+            if(dayBlocks[nextIndex].start>=dayBlocks[blockIndex].end)break;
+            dayBlocks[blockIndex].conflict=true;
+            dayBlocks[nextIndex].conflict=true;
+            conflicts++;
+          }
+        }
+      });
+      schedulePeriods.sort(function(left,right){return left.start-right.start});
+      schedulePeriods.forEach(function(period,rowIndex){period.row=rowIndex+2});
+      return {blocks:blocks,conflicts:conflicts,periods:schedulePeriods};
+    }
+    function renderTeacherScheduleEmpty(message){
+      var grid=$("teacherScheduleGrid");
+      calendarState.schedulePeriods=[];
+      grid.replaceChildren();
+      grid.classList.add("is-empty");
+      grid.style.gridTemplateColumns="minmax(0,1fr)";
+      grid.style.gridTemplateRows="auto";
+      var empty=document.createElement("div");
+      empty.className="teacher-schedule-empty";
+      empty.textContent=message;
+      grid.appendChild(empty);
+    }
+    function renderTeacherScheduleSync(result){
+      var region=$("teacherScheduleSyncRegion");
+      var status=$("teacherScheduleSyncStatus");
+      var list=$("teacherScheduleSyncList");
+      var state=result.status||"error";
+      region.setAttribute("aria-busy",String(state==="loading"));
+      status.classList.remove("is-error","is-warning");
+      if(state==="conflict")status.classList.add("is-warning");
+      if(state==="configuration-error"||state==="error")status.classList.add("is-error");
+      status.textContent=result.message||"Schedule synchronization is unavailable.";
+      list.replaceChildren();
+      var noticeCount=0;
+      (Array.isArray(result.conflicts)?result.conflicts:[]).forEach(function(message){
+        var notice=document.createElement("li");
+        notice.className="teacher-schedule-sync-item is-conflict";
+        notice.textContent=message;
+        list.appendChild(notice);
+        noticeCount++;
+      });
+      (Array.isArray(result.skipped_subjects)?result.skipped_subjects:[]).forEach(function(subject){
+        var notice=document.createElement("li");
+        notice.className="teacher-schedule-sync-item";
+        notice.textContent="No matching curriculum subject was found for "+subject+".";
+        list.appendChild(notice);
+        noticeCount++;
+      });
+      (Array.isArray(result.items)?result.items:[]).forEach(function(item){
+        var entry=document.createElement("li");
+        entry.className="teacher-schedule-sync-item"
+          +(item.instructional_status==="conflict"?" is-conflict":"");
+        var date=document.createElement("strong");
+        date.textContent=calendarDateLabel(calendarDateFromIso(item.date),{
+          weekday:"short",month:"short",day:"numeric",year:"numeric"
+        });
+        var detail=document.createElement("span");
+        detail.textContent=[item.subject,item.school_year,item.grade_level?"Grade "+item.grade_level:"",
+          item.term_or_quarter,"Week "+item.week_number,
+          item.instructional_status==="rescheduled"?"Rescheduled":"Instructional"]
+          .filter(Boolean).join(" · ");
+        var title=document.createElement("span");
+        title.className="teacher-schedule-sync-item-title";
+        title.textContent=item.lesson_title||"Untitled lesson";
+        entry.append(date,detail);
+        var competency=document.createElement("span");
+        competency.className="teacher-schedule-sync-item-detail";
+        competency.textContent=item.learning_competency||"Learning competency not provided.";
+        entry.append(title,competency);
+        if(item.calendar_event){
+          var calendarEvent=document.createElement("span");
+          calendarEvent.className="teacher-schedule-sync-item-detail";
+          calendarEvent.textContent="Calendar: "+item.calendar_event;
+          entry.appendChild(calendarEvent);
+        }
+        if(item.rescheduled_from){
+          var rescheduled=document.createElement("span");
+          rescheduled.className="teacher-schedule-sync-item-detail";
+          rescheduled.textContent="Rescheduled from "+item.rescheduled_from;
+          entry.appendChild(rescheduled);
+        }
+        list.appendChild(entry);
+        noticeCount++;
+      });
+      if(state==="empty"&&!noticeCount){
+        var empty=document.createElement("li");
+        empty.className="teacher-schedule-sync-empty";
+        empty.textContent=result.message||"No curriculum lessons are available.";
+        list.appendChild(empty);
+      }
+    }
+    function loadTeacherScheduleSync(profile,blocks){
+      var requestSequence=++calendarState.scheduleSyncRequestSequence;
+      var subjects=[];
+      blocks.forEach(function(block){
+        if(/break|lunch|flag\s+raising/i.test(block.subject))return;
+        var entry=subjects.find(function(subject){return subject.subject===block.subject});
+        if(!entry){
+          entry={subject:block.subject,days:[]};
+          subjects.push(entry);
+        }
+        if(entry.days.indexOf(block.day)<0)entry.days.push(block.day);
+      });
+      if(!subjects.length){
+        renderTeacherScheduleSync({
+          status:"empty",
+          message:"No curriculum subjects are assigned in your Class Program.",
+          items:[],conflicts:[],skipped_subjects:[]
+        });
+        return;
+      }
+      renderTeacherScheduleSync({
+        status:"loading",
+        message:"Checking the School Year Calendar and loading curriculum lessons…",
+        items:[],conflicts:[],skipped_subjects:[]
+      });
+      api("/api/teacher-calendar/schedule-sync",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          date:calendarDateIso(new Date()),
+          gradeLevel:profile.grade||"",
+          subjects:subjects
+        })
+      }).then(function(result){
+        if(requestSequence!==calendarState.scheduleSyncRequestSequence)return;
+        if(!result||typeof result.status!=="string"||!Array.isArray(result.items)){
+          throw new Error("The schedule synchronization response was invalid.");
+        }
+        renderTeacherScheduleSync(result);
+      }).catch(function(error){
+        if(requestSequence!==calendarState.scheduleSyncRequestSequence)return;
+        renderTeacherScheduleSync({
+          status:"error",
+          message:"Curriculum lessons could not be synchronized. "+error.message,
+          items:[],conflicts:[],skipped_subjects:[]
+        });
+      });
+    }
+    function calendarScheduleLessonKey(periodIndex,dayIndex,subject){
+      return JSON.stringify([periodIndex,dayIndex,subject]);
+    }
+    function loadTeacherScheduleLessons(weekStart,force){
+      if(!force&&calendarState.scheduleLessonWeekStart===weekStart
+        &&["loading","loaded","error"].includes(calendarState.scheduleLessonStatus))return;
+      calendarState.scheduleLessonWeekStart=weekStart;
+      calendarState.scheduleLessons=Object.create(null);
+      calendarState.scheduleLessonStatus="loading";
+      calendarState.scheduleLessonError="";
+      var requestSequence=++calendarState.scheduleLessonLoadSequence;
+      api("/api/teacher-calendar/lessons?weekStart="+encodeURIComponent(weekStart)).then(function(lessons){
+        if(requestSequence!==calendarState.scheduleLessonLoadSequence)return;
+        if(!Array.isArray(lessons))throw new Error("The lesson details response was invalid.");
+        lessons.forEach(function(lesson){
+          calendarState.scheduleLessons[calendarScheduleLessonKey(
+            lesson.periodIndex,lesson.dayIndex,lesson.subject
+          )]=lesson;
+        });
+        calendarState.scheduleLessonStatus="loaded";
+        if(calendarState.mode==="class-schedule"
+          &&calendarDateIso(calendarScheduleWeekStart())===weekStart)renderTeacherClassSchedule();
+      }).catch(function(error){
+        if(requestSequence!==calendarState.scheduleLessonLoadSequence)return;
+        calendarState.scheduleLessonStatus="error";
+        calendarState.scheduleLessonError=error.message;
+        if(calendarState.mode==="class-schedule"
+          &&calendarDateIso(calendarScheduleWeekStart())===weekStart)renderTeacherClassSchedule();
+      });
+    }
+    function renderTeacherScheduleYearLessons(lessons){
+      var list=$("teacherScheduleYearLessonsList");
+      var count=$("teacherScheduleYearLessonsCount");
+      var clearButton=$("teacherScheduleClearYearLessons");
+      list.replaceChildren();
+      count.textContent=lessons.length+" saved lesson plan"+(lessons.length===1?"":"s")+" across all weeks.";
+      clearButton.disabled=lessons.length===0;
+      if(!lessons.length){
+        var empty=document.createElement("li");
+        empty.className="teacher-schedule-year-lessons-empty";
+        empty.textContent="No saved lesson details found across any week.";
+        list.appendChild(empty);
+        return;
+      }
+      lessons.forEach(function(lesson){
+        var item=document.createElement("li");
+        item.className="teacher-schedule-year-lesson";
+        var heading=document.createElement("div");
+        heading.className="teacher-schedule-year-lesson-heading";
+        var subject=document.createElement("strong");
+        subject.textContent=lesson.subject;
+        var date=calendarDateFromIso(lesson.weekStart);
+        date.setDate(date.getDate()+Number(lesson.dayIndex));
+        var lessonDate=document.createElement("span");
+        lessonDate.className="teacher-schedule-year-lesson-meta";
+        lessonDate.textContent=calendarDateLabel(date,{
+          weekday:"long",month:"short",day:"numeric",year:"numeric"
+        });
+        heading.append(subject,lessonDate);
+        var position=document.createElement("span");
+        position.className="teacher-schedule-year-lesson-meta";
+        position.textContent="Week "+lesson.week+" · Day "+lesson.day+" · Period "+(Number(lesson.periodIndex)+1);
+        var details=document.createElement("p");
+        details.className="teacher-schedule-year-lesson-details";
+        details.textContent=[
+          lesson.learningCompetency,
+          lesson.lessonTopic?"Lesson/Topic: "+lesson.lessonTopic:"",
+          lesson.performanceTask?"Suggested Performance Task: "+lesson.performanceTask:""
+        ].filter(Boolean).join(" · ")||"No lesson content was entered.";
+        item.append(heading,position,details);
+        list.appendChild(item);
+      });
+    }
+    function loadTeacherScheduleYearLessons(){
+      var requestSequence=++calendarState.savedYearLessonsLoadSequence;
+      var count=$("teacherScheduleYearLessonsCount");
+      var status=$("teacherScheduleYearLessonsStatus");
+      var clearButton=$("teacherScheduleClearYearLessons");
+      count.textContent="Loading saved lessons…";
+      status.textContent="";
+      status.classList.remove("is-error");
+      clearButton.disabled=true;
+      api("/api/teacher-calendar/lessons?all=true").then(function(lessons){
+        if(requestSequence!==calendarState.savedYearLessonsLoadSequence)return;
+        if(!Array.isArray(lessons))throw new Error("The saved lessons response was invalid.");
+        calendarState.savedYearLessons=lessons;
+        renderTeacherScheduleYearLessons(lessons);
+      }).catch(function(error){
+        if(requestSequence!==calendarState.savedYearLessonsLoadSequence)return;
+        count.textContent="Saved lessons could not be loaded.";
+        status.textContent="Could not load all saved lesson details. "+error.message;
+        status.classList.add("is-error");
+        clearButton.disabled=true;
+      });
+    }
+    async function clearTeacherScheduleYearLessons(){
+      var clearButton=$("teacherScheduleClearYearLessons");
+      var status=$("teacherScheduleYearLessonsStatus");
+      var savedCount=calendarState.savedYearLessons.length;
+      if(!savedCount||clearButton.disabled)return;
+      if(!window.confirm("Delete all "+savedCount+" saved lesson details across all weeks? This cannot be undone."))return;
+      clearButton.disabled=true;
+      status.classList.remove("is-error");
+      status.textContent="Waiting for lesson saves to finish before clearing…";
+      calendarState.savedYearLessonsLoadSequence++;
+      calendarState.scheduleLessonSaveGeneration++;
+      calendarState.scheduleLessonDrafts=Object.create(null);
+      calendarState.scheduleLessonLoadSequence++;
+      await Promise.allSettled(calendarState.scheduleLessonSaveOperations.slice());
+      try{
+        var result=await api("/api/teacher-calendar/lessons",{method:"DELETE"});
+        if(!result||!Number.isInteger(result.deleted)){
+          throw new Error("The clear response was invalid.");
+        }
+        calendarState.savedYearLessons=[];
+        renderTeacherScheduleYearLessons([]);
+        status.textContent="Cleared "+result.deleted+" saved lesson detail"
+          +(result.deleted===1?".":"s.");
+        calendarState.scheduleLessons=Object.create(null);
+        calendarState.scheduleLessonWeekStart=calendarDateIso(calendarScheduleWeekStart());
+        calendarState.scheduleLessonStatus="loaded";
+        calendarState.scheduleLessonError="";
+        calendarState.scheduleLessonDrafts=Object.create(null);
+        renderTeacherClassSchedule();
+      }catch(error){
+        status.textContent="Could not clear saved lesson details. "+error.message;
+        status.classList.add("is-error");
+        clearButton.disabled=calendarState.savedYearLessons.length===0;
+        calendarState.scheduleLessonDrafts=Object.create(null);
+        renderTeacherClassSchedule();
+      }
+    }
+    function createTeacherScheduleLessonField(form,labelText,name,value,multiline,maxLength,numericRange){
+      var field=document.createElement(multiline?"div":"label");
+      field.className="teacher-schedule-lesson-field";
+      var caption=document.createElement("span");
+      caption.textContent=labelText;
+      var control;
+      if(numericRange){
+        control=document.createElement("select");
+        control.name=name;
+        control.required=true;
+        var placeholder=document.createElement("option");
+        placeholder.value="";
+        placeholder.textContent="Choose "+labelText.toLowerCase();
+        control.appendChild(placeholder);
+        for(var optionValue=numericRange.min;optionValue<=numericRange.max;optionValue++){
+          var option=document.createElement("option");
+          option.value=String(optionValue);
+          option.textContent=(name==="week"?"Week ":"Day ")+optionValue;
+          control.appendChild(option);
+        }
+        control.value=value;
+        control.setAttribute("aria-label",labelText);
+        field.append(caption,control);
+      }else{
+        control=document.createElement("textarea");
+        control.name=name;
+        control.value=value;
+        control.maxLength=maxLength;
+        control.rows=name==="performanceTask"?3:2;
+        control.setAttribute("aria-label",labelText+" custom value");
+        field.append(caption,control);
+      }
+      form.appendChild(field);
+      return control;
+    }
+    function createTeacherScheduleCurriculumSelectField(form,labelText,name,value,placeholderText){
+      var field=document.createElement("label");
+      field.className="teacher-schedule-lesson-field";
+      var caption=document.createElement("span");
+      caption.textContent=labelText;
+      var control=document.createElement("select");
+      control.name=name;
+      control.setAttribute("aria-label",labelText);
+      var placeholder=document.createElement("option");
+      placeholder.value="";
+      placeholder.textContent=placeholderText;
+      control.appendChild(placeholder);
+      if(value){
+        var savedOption=document.createElement("option");
+        savedOption.value=value;
+        savedOption.textContent="Saved custom competency: "+value;
+        savedOption.dataset.custom="true";
+        control.appendChild(savedOption);
+        control.value=value;
+      }
+      field.append(caption,control);
+      form.appendChild(field);
+      return control;
+    }
+    function createTeacherScheduleCompetencyField(form,value){
+      return createTeacherScheduleCurriculumSelectField(
+        form,"Learning Competency","learningCompetency",value,"Choose learning competency"
+      );
+    }
+    function createTeacherScheduleTopicField(form,value){
+      var control=createTeacherScheduleCurriculumSelectField(
+        form,"Lesson/Topic","lessonTopic",value,"Choose lesson/topic"
+      );
+      var manualControl=document.createElement("input");
+      manualControl.type="text";
+      manualControl.name="lessonTopicManual";
+      manualControl.value="";
+      manualControl.maxLength=500;
+      manualControl.placeholder="Enter lesson/topic manually";
+      manualControl.setAttribute("aria-label","Lesson/Topic manual entry");
+      manualControl.hidden=true;
+      control.parentNode.appendChild(manualControl);
+      return control;
+    }
+    function teacherScheduleTopicValue(form){
+      var manualControl=form.elements.lessonTopicManual;
+      return manualControl&&!manualControl.hidden
+        ?manualControl.value.trim()
+        :form.elements.lessonTopic.value;
+    }
+    function setTeacherScheduleTopicManualMode(form,isManual,value){
+      var control=form.elements.lessonTopic;
+      var manualControl=form.elements.lessonTopicManual;
+      if(!manualControl)return;
+      control.hidden=isManual;
+      manualControl.hidden=!isManual;
+      if(isManual){
+        manualControl.value=value||"";
+        control.value="";
+      }else{
+        manualControl.value="";
+      }
+    }
+    function resetTeacherScheduleFilteredSelect(control,placeholderText,existingValue,label){
+      control.replaceChildren();
+      var placeholder=document.createElement("option");
+      placeholder.value="";
+      placeholder.textContent=placeholderText;
+      control.appendChild(placeholder);
+      if(existingValue){
+        var savedOption=document.createElement("option");
+        savedOption.value=existingValue;
+        savedOption.textContent="Saved custom "+label+": "+existingValue;
+        savedOption.dataset.custom="true";
+        control.appendChild(savedOption);
+      }
+      control.value=existingValue||"";
+    }
+    function clearTeacherScheduleCurriculumLink(form){
+      form.dataset.curriculumRecordId="";
+      form.dataset.curriculumSubject="";
+      form.dataset.curriculumTerm="";
+      form.dataset.curriculumWeek="";
+    }
+    function setTeacherScheduleCurriculumLink(form,option){
+      if(option&&option.dataset.curriculumRecordId){
+        form.dataset.curriculumRecordId=option.dataset.curriculumRecordId;
+        form.dataset.curriculumSubject=option.dataset.curriculumSubject;
+        form.dataset.curriculumTerm=option.dataset.curriculumTerm;
+        form.dataset.curriculumWeek=option.dataset.curriculumWeek;
+      }
+    }
+    function updateTeacherScheduleTermFilter(){
+      var control=$("teacherScheduleTerm");
+      var terms=calendarState.schoolCalendar&&Array.isArray(calendarState.schoolCalendar.terms)
+        ?calendarState.schoolCalendar.terms:[];
+      control.replaceChildren();
+      if(!terms.length){
+        var unavailable=document.createElement("option");
+        unavailable.value="";
+        unavailable.textContent="Terms unavailable";
+        control.appendChild(unavailable);
+        control.disabled=true;
+        calendarState.selectedScheduleTerm="";
+        return;
+      }
+      var selected=terms.find(function(term){
+        return term.name===calendarState.selectedScheduleTerm;
+      });
+      if(!selected){
+        var today=calendarDateIso(new Date());
+        selected=terms.find(function(term){
+          return term.startDate<=today&&today<=term.endDate;
+        })||terms[0];
+        calendarState.selectedScheduleTerm=selected.name;
+      }
+      terms.forEach(function(term){
+        var option=document.createElement("option");
+        option.value=term.name;
+        option.textContent=term.name;
+        control.appendChild(option);
+      });
+      control.value=calendarState.selectedScheduleTerm;
+      control.disabled=false;
+    }
+    function updateTeacherScheduleCurriculumLink(form){
+      var selectedTopic=form.elements.lessonTopicManual.hidden
+        ?form.elements.lessonTopic.selectedOptions[0]
+        :null;
+      var selectedCompetency=form.elements.learningCompetency.selectedOptions[0];
+      clearTeacherScheduleCurriculumLink(form);
+      setTeacherScheduleCurriculumLink(form,selectedTopic);
+      if(!(selectedTopic&&selectedTopic.value)&&!form.dataset.curriculumRecordId){
+        setTeacherScheduleCurriculumLink(form,selectedCompetency);
+      }
+    }
+    function populateTeacherScheduleTopics(form,competency,existingTopic,preserveExisting,status){
+      var control=form.elements.lessonTopic;
+      var matchingRecords=(form.curriculumCompetencyRecords||[]).filter(function(record){
+        return record.learning_competency===competency;
+      });
+      var topics=[];
+      matchingRecords.forEach(function(record){
+        var topic=String(record.topic||"").trim();
+        if(!topic)return;
+        var entry=topics.find(function(option){return option.value===topic});
+        if(entry){
+          entry.records.push(record);
+        }else{
+          topics.push({value:topic,records:[record]});
+        }
+      });
+      control.replaceChildren();
+      var placeholder=document.createElement("option");
+      placeholder.value="";
+      placeholder.textContent="Choose lesson/topic";
+      control.appendChild(placeholder);
+      var selectedValue="";
+      if(preserveExisting&&existingTopic
+        &&!topics.some(function(entry){return entry.value===existingTopic})){
+        var customOption=document.createElement("option");
+        customOption.value=existingTopic;
+        customOption.textContent="Saved custom topic: "+existingTopic;
+        customOption.dataset.custom="true";
+        control.appendChild(customOption);
+        selectedValue=existingTopic;
+      }
+      topics.forEach(function(entry){
+        var option=document.createElement("option");
+        option.value=entry.value;
+        option.textContent=entry.value;
+        var record=entry.records.length===1?entry.records[0]:null;
+        if(record&&record.id&&record.subject_id&&record.term){
+          option.dataset.curriculumRecordId=String(record.id);
+          option.dataset.curriculumSubject=String(record.subject_id);
+          option.dataset.curriculumTerm=String(record.term);
+          option.dataset.curriculumWeek=String(record.week_number||"");
+        }
+        control.appendChild(option);
+        if(entry.value===existingTopic)selectedValue=entry.value;
+      });
+      if(!selectedValue&&topics.length===1)selectedValue=topics[0].value;
+      control.value=selectedValue;
+      setTeacherScheduleTopicManualMode(form,topics.length===0,existingTopic);
+      updateTeacherScheduleCurriculumLink(form);
+      if(status&&competency){
+        status.textContent=topics.length
+          ?`${topics.length} lesson/topic ${topics.length===1?"option":"options"} match this competency.`
+          :"No lesson/topic entries were found for this competency.";
+      }
+    }
+    function loadTeacherScheduleCompetencies(form,selectedWeek,status,replaceExisting,termFilterOnly){
+      var requestSequence=Number(form.dataset.competencyLookupSequence||0)+1;
+      form.dataset.competencyLookupSequence=String(requestSequence);
+      var control=form.elements.learningCompetency;
+      var topicControl=form.elements.lessonTopic;
+      var existingTopic=teacherScheduleTopicValue(form);
+      var previousCurriculumLink={
+        id:form.dataset.curriculumRecordId,
+        subject:form.dataset.curriculumSubject,
+        term:form.dataset.curriculumTerm,
+        week:form.dataset.curriculumWeek
+      };
+      if(termFilterOnly){
+        form.curriculumCompetencyRecords=[];
+        resetTeacherScheduleFilteredSelect(
+          control,"Choose learning competency",control.value,"competency"
+        );
+        resetTeacherScheduleFilteredSelect(
+          topicControl,"Choose lesson/topic",existingTopic,"topic"
+        );
+        setTeacherScheduleTopicManualMode(form,true,existingTopic);
+      }
+      if(replaceExisting){
+        form.curriculumCompetencyRecords=[];
+        control.replaceChildren();
+        var placeholder=document.createElement("option");
+        placeholder.value="";
+        placeholder.textContent="Choose learning competency";
+        control.appendChild(placeholder);
+        topicControl.replaceChildren();
+        var topicPlaceholder=document.createElement("option");
+        topicPlaceholder.value="";
+        topicPlaceholder.textContent="Choose lesson/topic";
+        topicControl.appendChild(topicPlaceholder);
+        setTeacherScheduleTopicManualMode(form,true,"");
+        clearTeacherScheduleCurriculumLink(form);
+        control.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+      status.classList.remove("is-error");
+      if(!selectedWeek){
+        status.textContent="Choose a week to load this subject’s curriculum competency.";
+        setTeacherScheduleTopicManualMode(form,true,existingTopic);
+        return;
+      }
+      status.textContent="Loading the selected week’s competency…";
+      api("/api/teacher-calendar/competencies",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          date:calendarDateIso(new Date()),
+          gradeLevel:calendarState.teacherProfile&&calendarState.teacherProfile.grade||"",
+          subject:form.dataset.subject,
+          week:selectedWeek,
+          term:calendarState.selectedScheduleTerm||undefined
+        })
+      }).then(function(result){
+        if(!form.isConnected
+          ||Number(form.dataset.competencyLookupSequence)!==requestSequence
+          ||form.elements.week.value!==selectedWeek)return;
+        if(!result||typeof result.status!=="string"||!Array.isArray(result.records)){
+          throw new Error("The curriculum competency response was invalid.");
+        }
+        status.textContent=result.message||"No curriculum competency is available.";
+        if(result.status==="configuration-error"||result.status==="conflict"){
+          status.classList.add("is-error");
+          setTeacherScheduleTopicManualMode(form,true,teacherScheduleTopicValue(form));
+          return;
+        }
+        if(result.status!=="ready"){
+          form.curriculumCompetencyRecords=[];
+          setTeacherScheduleTopicManualMode(form,true,teacherScheduleTopicValue(form));
+          if(replaceExisting){
+            control.dispatchEvent(new Event("input",{bubbles:true}));
+          }
+          return;
+        }
+        var existingValue=control.value;
+        existingTopic=teacherScheduleTopicValue(form);
+        var competencies=[];
+        form.curriculumCompetencyRecords=result.records;
+        result.records.forEach(function(record){
+          var competency=String(record.learning_competency||"").trim();
+          if(!competency)return;
+          var entry=competencies.find(function(option){return option.value===competency});
+          if(entry){
+            entry.records.push(record);
+          }else{
+            competencies.push({value:competency,records:[record]});
+          }
+        });
+        control.replaceChildren();
+        var chooseOption=document.createElement("option");
+        chooseOption.value="";
+        chooseOption.textContent="Choose learning competency";
+        control.appendChild(chooseOption);
+        var selectedValue="";
+        if(!replaceExisting&&existingValue
+          &&!competencies.some(function(entry){return entry.value===existingValue})){
+          var customOption=document.createElement("option");
+          customOption.value=existingValue;
+          customOption.textContent="Saved custom competency: "+existingValue;
+          customOption.dataset.custom="true";
+          control.appendChild(customOption);
+          selectedValue=existingValue;
+        }
+        competencies.forEach(function(entry){
+          var option=document.createElement("option");
+          option.value=entry.value;
+          option.textContent=entry.value;
+          var record=entry.records.length===1?entry.records[0]:null;
+          if(record&&record.id&&record.subject_id&&record.term){
+            option.dataset.curriculumRecordId=String(record.id);
+            option.dataset.curriculumSubject=String(record.subject_id);
+            option.dataset.curriculumTerm=String(record.term);
+            option.dataset.curriculumWeek=String(selectedWeek);
+          }
+          control.appendChild(option);
+          if(existingValue===entry.value)selectedValue=entry.value;
+        });
+        if(!selectedValue&&competencies.length===1)selectedValue=competencies[0].value;
+        control.value=selectedValue;
+        populateTeacherScheduleTopics(
+          form,selectedValue,existingTopic,!replaceExisting,status
+        );
+        var selectedTopic=topicControl.selectedOptions[0];
+        var selectedCompetency=control.selectedOptions[0];
+        if(termFilterOnly
+          &&((selectedTopic&&selectedTopic.dataset.custom)
+            ||(selectedCompetency&&selectedCompetency.dataset.custom))){
+          form.dataset.curriculumRecordId=previousCurriculumLink.id;
+          form.dataset.curriculumSubject=previousCurriculumLink.subject;
+          form.dataset.curriculumTerm=previousCurriculumLink.term;
+          form.dataset.curriculumWeek=previousCurriculumLink.week;
+        }
+        if(!competencies.length){
+          status.textContent="No curriculum learning competencies were returned for this subject and week.";
+        }
+        if(!termFilterOnly)control.dispatchEvent(new Event("input",{bubbles:true}));
+      }).catch(function(error){
+        if(!form.isConnected
+          ||Number(form.dataset.competencyLookupSequence)!==requestSequence)return;
+        status.classList.add("is-error");
+        status.textContent="Could not load the selected week’s competency. "+error.message;
+        setTeacherScheduleTopicManualMode(form,true,teacherScheduleTopicValue(form));
+      });
+    }
+    function renderTeacherScheduleLessonForm(slot,block,weekStart,dayNames){
+      var key=calendarScheduleLessonKey(block.periodIndex,block.day,block.subject);
+      var saveGeneration=calendarState.scheduleLessonSaveGeneration;
+      var saved=calendarState.scheduleLessonDrafts[key]||calendarState.scheduleLessons[key]||{};
+      var form=document.createElement("form");
+      form.className="teacher-schedule-lesson-form";
+      form.setAttribute("aria-label","Lesson details for "+block.subject);
+      form.dataset.periodIndex=String(block.periodIndex);
+      form.dataset.dayIndex=String(block.day);
+      form.dataset.subject=block.subject;
+      form.dataset.curriculumRecordId=saved.curriculumRecordId==null?"":String(saved.curriculumRecordId);
+      form.dataset.curriculumSubject=saved.curriculumSubject||"";
+      form.dataset.curriculumTerm=saved.curriculumTerm||"";
+      form.dataset.curriculumWeek=saved.curriculumWeek==null?"":String(saved.curriculumWeek);
+      var savedWeekMatch=/^(?:week\s*)?(\d{1,2})$/i.exec(String(saved.week||"").trim());
+      var savedWeekNumber=savedWeekMatch?Number(savedWeekMatch[1]):0;
+      var weekValue=savedWeekNumber>=1&&savedWeekNumber<=12?String(savedWeekNumber):"";
+      var savedDayText=String(saved.day||"").trim();
+      var savedDayMatch=/^(?:day\s*)?([1-5])$/i.exec(savedDayText);
+      var savedDayName=dayNames.findIndex(function(name){
+        return savedDayText.toLocaleLowerCase().startsWith(name.toLocaleLowerCase());
+      });
+      var dayValue=savedDayMatch?savedDayMatch[1]
+        :savedDayName>=0?String(savedDayName+1):String(block.day+1);
+      createTeacherScheduleLessonField(
+        form,"Week","week",weekValue,false,0,{min:1,max:12}
+      );
+      createTeacherScheduleLessonField(
+        form,"Day","day",dayValue,false,0,{min:1,max:5}
+      );
+      var competencyControl=createTeacherScheduleCompetencyField(
+        form,saved.learningCompetency||""
+      );
+      var competencyStatus=document.createElement("span");
+      competencyStatus.className="teacher-schedule-competency-status";
+      competencyStatus.setAttribute("role","status");
+      competencyStatus.setAttribute("aria-live","polite");
+      competencyControl.parentNode.appendChild(competencyStatus);
+      createTeacherScheduleTopicField(form,saved.lessonTopic||"");
+      createTeacherScheduleLessonField(
+        form,"Suggested Performance Task","performanceTask",saved.performanceTask||"",true,2000
+      );
+      var actions=document.createElement("div");
+      actions.className="teacher-schedule-lesson-actions";
+      var saveButton=document.createElement("button");
+      saveButton.type="submit";
+      saveButton.className="teacher-schedule-lesson-save";
+      saveButton.textContent="Save lesson";
+      var feedback=document.createElement("span");
+      feedback.className="teacher-schedule-lesson-status";
+      feedback.setAttribute("role","status");
+      feedback.setAttribute("aria-live","polite");
+      if(calendarState.scheduleLessonStatus==="loading"){
+        feedback.textContent="Loading saved details…";
+      }else if(calendarState.scheduleLessonStatus==="error"){
+        feedback.textContent="Could not load details: "+calendarState.scheduleLessonError;
+        feedback.classList.add("is-error");
+        var retryButton=document.createElement("button");
+        retryButton.type="button";
+        retryButton.className="teacher-schedule-lesson-retry";
+        retryButton.textContent="Retry";
+        retryButton.onclick=function(){
+          loadTeacherScheduleLessons(calendarDateIso(weekStart),true);
+          renderTeacherClassSchedule();
+        };
+        actions.appendChild(retryButton);
+      }else{
+        feedback.textContent="Edits save automatically.";
+      }
+      saveButton.disabled=calendarState.scheduleLessonStatus==="loading";
+      actions.append(saveButton,feedback);
+      form.appendChild(actions);
+      form.addEventListener("input",function(){
+        calendarState.scheduleLessonDrafts[key]={
+          week:form.elements.week.value,
+          day:form.elements.day.value,
+          learningCompetency:form.elements.learningCompetency.value,
+          lessonTopic:teacherScheduleTopicValue(form),
+          performanceTask:form.elements.performanceTask.value,
+          curriculumRecordId:form.dataset.curriculumRecordId?Number(form.dataset.curriculumRecordId):null,
+          curriculumSubject:form.dataset.curriculumSubject||null,
+          curriculumTerm:form.dataset.curriculumTerm||null,
+          curriculumWeek:form.dataset.curriculumWeek?Number(form.dataset.curriculumWeek):null
+        };
+        scheduleAutosave();
+      });
+      form.elements.week.addEventListener("change",function(){
+        loadTeacherScheduleCompetencies(
+          form,form.elements.week.value,competencyStatus,true
+        );
+      });
+      form.elements.learningCompetency.addEventListener("change",function(){
+        populateTeacherScheduleTopics(
+          form,
+          form.elements.learningCompetency.value,
+          teacherScheduleTopicValue(form),
+          false,
+          competencyStatus
+        );
+        form.elements.learningCompetency.dispatchEvent(new Event("input",{bubbles:true}));
+      });
+      form.addEventListener("change",function(event){
+        if(event.target!==form.elements.lessonTopic
+          &&event.target!==form.elements.lessonTopicManual)return;
+        updateTeacherScheduleCurriculumLink(form);
+        event.target.dispatchEvent(new Event("input",{bubbles:true}));
+      });
+      var autosaveTimer=null;
+      var saveInProgress=false;
+      var autosavePending=false;
+      function scheduleAutosave(){
+        if(autosaveTimer!==null)window.clearTimeout(autosaveTimer);
+        autosaveTimer=window.setTimeout(function(){
+          autosaveTimer=null;
+          saveLesson(true);
+        },700);
+      }
+      function lessonPayload(){
+        return {
+          weekStart:calendarDateIso(weekStart),
+          dayIndex:block.day,
+          periodIndex:block.periodIndex,
+          subject:block.subject,
+          week:form.elements.week.value,
+          day:form.elements.day.value,
+          learningCompetency:form.elements.learningCompetency.value,
+          lessonTopic:teacherScheduleTopicValue(form),
+          performanceTask:form.elements.performanceTask.value,
+          curriculumRecordId:form.dataset.curriculumRecordId?Number(form.dataset.curriculumRecordId):null,
+          curriculumSubject:form.dataset.curriculumSubject||null,
+          curriculumTerm:form.dataset.curriculumTerm||null,
+          curriculumWeek:form.dataset.curriculumWeek?Number(form.dataset.curriculumWeek):null
+        };
+      }
+      async function saveLesson(automatic){
+        if(saveGeneration!==calendarState.scheduleLessonSaveGeneration)return;
+        if(calendarState.scheduleLessonStatus==="loading")return;
+        if(automatic&&calendarState.scheduleLessonStatus==="error"){
+          feedback.textContent="Retry loading saved details before auto-saving.";
+          feedback.classList.add("is-error");
+          return;
+        }
+        if(automatic&&!form.checkValidity()){
+          feedback.textContent="Complete Week (1–12) and Day (1–5) to save automatically.";
+          return;
+        }
+        if(saveInProgress){
+          if(automatic)autosavePending=true;
+          return;
+        }
+        if(calendarState.scheduleLessonStatus==="error"
+          &&!automatic
+          &&!window.confirm("Saved lesson details could not be loaded. Saving may replace existing details. Continue?"))return;
+        saveInProgress=true;
+        saveButton.disabled=true;
+        feedback.textContent=automatic?"Saving automatically…":"Saving…";
+        feedback.classList.remove("is-error");
+        var payload=lessonPayload();
+        var saveOperation=null;
+        try{
+          saveOperation=api("/api/teacher-calendar/lessons",{
+            method:"PUT",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify(payload)
+          });
+          calendarState.scheduleLessonSaveOperations.push(saveOperation);
+          var savedLesson=await saveOperation;
+          if(calendarState.scheduleLessonWeekStart===savedLesson.weekStart){
+            calendarState.scheduleLessons[key]=savedLesson;
+            var current=lessonPayload();
+            if(Object.keys(current).every(function(field){return current[field]===payload[field]})){
+              delete calendarState.scheduleLessonDrafts[key];
+            }else{
+              autosavePending=true;
+            }
+          }
+          var latestPayload=lessonPayload();
+          var latest=Object.keys(latestPayload).every(function(field){
+            return latestPayload[field]===payload[field];
+          });
+          feedback.textContent=latest
+            ?(automatic?"Saved automatically.":"Saved.")
+            :"Saved. Saving the latest changes…";
+        }catch(error){
+          feedback.textContent="Could not save: "+error.message;
+          feedback.classList.add("is-error");
+        }finally{
+          if(saveOperation){
+            var saveOperationIndex=calendarState.scheduleLessonSaveOperations.indexOf(saveOperation);
+            if(saveOperationIndex>=0)calendarState.scheduleLessonSaveOperations.splice(saveOperationIndex,1);
+          }
+          saveInProgress=false;
+          saveButton.disabled=calendarState.scheduleLessonStatus==="loading";
+          if(autosavePending){
+            autosavePending=false;
+            scheduleAutosave();
+          }
+        }
+      }
+      form.onsubmit=function(event){
+        event.preventDefault();
+        if(autosaveTimer!==null){
+          window.clearTimeout(autosaveTimer);
+          autosaveTimer=null;
+        }
+        saveLesson(false);
+      };
+      slot.appendChild(form);
+      if(weekValue){
+        loadTeacherScheduleCompetencies(form,weekValue,competencyStatus,false);
+      }else{
+        competencyStatus.textContent="Choose a week to load this subject’s curriculum competency.";
+        setTeacherScheduleTopicManualMode(form,true,saved.lessonTopic||"");
+      }
+      if(calendarState.scheduleLessonStatus==="loaded"&&calendarState.scheduleLessonDrafts[key]){
+        scheduleAutosave();
+      }
+    }
+    function renderTeacherClassSchedule(){
+      var status=$("teacherScheduleStatus");
+      status.classList.remove("is-error","is-warning");
+      calendarState.scheduleSyncRequestSequence++;
+      calendarState.schedulePeriods=[];
+      updateTeacherScheduleTermFilter();
+      if(calendarState.loading&&!calendarState.teacherProfile){
+        status.textContent="Loading your saved Class Program…";
+        renderTeacherScheduleSync({
+          status:"loading",
+          message:"Loading your Class Program before synchronizing lessons…",
+          items:[],conflicts:[],skipped_subjects:[]
+        });
+        renderTeacherScheduleEmpty("Loading your weekly class schedule…");
+        return;
+      }
+      if(calendarState.profileError){
+        $("teacherScheduleSummary").textContent="Showing your saved Class Program.";
+        status.textContent="Your teacher schedule could not be loaded.";
+        status.classList.add("is-error");
+        renderTeacherScheduleSync({
+          status:"configuration-error",
+          message:"The teacher profile is unavailable, so lessons were not assigned.",
+          items:[],conflicts:[],skipped_subjects:[]
+        });
+        renderTeacherScheduleEmpty("The saved Class Program is unavailable. Try opening the calendar again later.");
+        return;
+      }
+      var profile=calendarState.teacherProfile||{};
+      var scheduleSummary=[];
+      if(profile.grade||profile.section){
+        scheduleSummary.push([profile.grade,profile.section].filter(Boolean).join(" · "));
+      }
+      if(profile.schoolYear)scheduleSummary.push("School Year "+profile.schoolYear);
+      $("teacherScheduleSummary").textContent=scheduleSummary.join(" · ")
+        ||"Showing your saved Class Program.";
+      if(!calendarState.teacherProfile||!Array.isArray(calendarState.teacherProfile.classProgram)
+        ||!calendarState.teacherProfile.classProgram.length){
+        status.textContent="No saved Class Program.";
+        renderTeacherScheduleSync({
+          status:"configuration-error",
+          message:"Add a grade level and Class Program before synchronizing curriculum lessons.",
+          items:[],conflicts:[],skipped_subjects:[]
+        });
+        renderTeacherScheduleEmpty("No class schedule is set up yet. Add periods and subjects in Teacher Profile → Class Program.");
+        return;
+      }
+      var schedule;
+      try{
+        schedule=calendarTeacherScheduleBlocks(calendarState.teacherProfile);
+      }catch(error){
+        status.textContent=error.message;
+        status.classList.add("is-error");
+        renderTeacherScheduleSync({
+          status:"configuration-error",
+          message:"The saved Class Program is invalid: "+error.message,
+          items:[],conflicts:[],skipped_subjects:[]
+        });
+        renderTeacherScheduleEmpty("The saved Class Program contains invalid schedule data.");
+        return;
+      }
+      var blocks=schedule.blocks;
+      if(schedule.conflicts){
+        renderTeacherScheduleSync({
+          status:"conflict",
+          message:"Resolve the overlapping Class Program periods before assigning lessons.",
+          items:[],
+          conflicts:[schedule.conflicts+" overlapping class schedule conflict"
+            +(schedule.conflicts===1?"":"s")+" detected."],
+          skipped_subjects:[]
+        });
+      }else{
+        loadTeacherScheduleSync(profile,blocks);
+      }
+      var visibleDays=calendarState.showSaturday?6:5;
+      calendarState.scheduleVisibleDays=visibleDays;
+      calendarState.schedulePeriods=schedule.periods;
+      var scheduleWeekOffset=calendarScheduleWeekOffset();
+      if(scheduleWeekOffset < -1 || scheduleWeekOffset > 1){
+        calendarState.currentDate=calendarScheduleWeekStartFor(new Date());
+      }
+      updateTeacherScheduleWeekControls();
+      var weekStart=calendarScheduleWeekStart();
+      var weekStartKey=calendarDateIso(weekStart);
+      loadTeacherScheduleLessons(weekStartKey,false);
+      var todayIso=calendarDateIso(new Date());
+      var grid=$("teacherScheduleGrid");
+      grid.replaceChildren();
+      grid.classList.remove("is-empty");
+      grid.style.gridTemplateColumns="84px repeat("+visibleDays+", minmax(220px, 1fr))";
+      grid.style.gridTemplateRows="";
+      grid.style.gridAutoRows="minmax(184px, auto)";
+      var timeHeader=document.createElement("div");
+      timeHeader.className="teacher-schedule-time-header";
+      timeHeader.setAttribute("aria-hidden","true");
+      timeHeader.style.gridRow="1";
+      timeHeader.style.gridColumn="1";
+      grid.appendChild(timeHeader);
+      var dayNames=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+      for(var dayIndex=0;dayIndex<visibleDays;dayIndex++){
+        var dayDate=new Date(weekStart);
+        dayDate.setDate(weekStart.getDate()+dayIndex);
+        var dayHeader=document.createElement("div");
+        dayHeader.className="teacher-schedule-day-header";
+        dayHeader.style.gridRow="1";
+        dayHeader.style.gridColumn=String(dayIndex+2);
+        dayHeader.textContent=dayNames[dayIndex]+" · "+calendarDateLabel(dayDate,{month:"short",day:"numeric"});
+        dayHeader.setAttribute("role","columnheader");
+        dayHeader.setAttribute("aria-label",dayNames[dayIndex]+", "+calendarDateLabel(dayDate,{month:"long",day:"numeric",year:"numeric"}));
+        if(calendarDateIso(dayDate)===todayIso)dayHeader.classList.add("is-today");
+        grid.appendChild(dayHeader);
+      }
+      schedule.periods.forEach(function(period,rowIndex){
+        var periodBlocks=blocks.filter(function(block){return block.periodIndex===period.index});
+        var sharedSubject=periodBlocks.length===5?periodBlocks[0].subject:"";
+        var isSharedBreak=Boolean(sharedSubject)
+          &&/break|lunch/i.test(sharedSubject)
+          &&periodBlocks.every(function(block){return block.subject===sharedSubject});
+        var gridRow=String(rowIndex+2);
+        if(isSharedBreak){
+          var breakRow=document.createElement("div");
+          breakRow.className="teacher-schedule-break";
+          breakRow.style.gridRow=gridRow;
+          breakRow.style.gridColumn="1 / -1";
+          breakRow.setAttribute("role","gridcell");
+          breakRow.setAttribute("data-schedule-period",String(period.index));
+          breakRow.textContent=sharedSubject+" · "+period.startLabel+" – "+period.endLabel;
+          grid.appendChild(breakRow);
+          return;
+        }
+        var timeCell=document.createElement("div");
+        timeCell.className="teacher-schedule-time";
+        timeCell.style.gridRow=gridRow;
+        timeCell.style.gridColumn="1";
+        timeCell.setAttribute("role","rowheader");
+        timeCell.setAttribute("data-schedule-period",String(period.index));
+        var startLabel=document.createElement("span");
+        startLabel.textContent=period.startLabel;
+        var endLabel=document.createElement("span");
+        endLabel.textContent=period.endLabel;
+        timeCell.append(startLabel,endLabel);
+        grid.appendChild(timeCell);
+        for(var scheduleDay=0;scheduleDay<visibleDays;scheduleDay++){
+          var block=periodBlocks.find(function(entry){return entry.day===scheduleDay});
+          var slot=document.createElement("div");
+          slot.className="teacher-schedule-slot";
+          slot.style.gridRow=gridRow;
+          slot.style.gridColumn=String(scheduleDay+2);
+          slot.setAttribute("role","gridcell");
+          slot.setAttribute("data-schedule-period",String(period.index));
+          slot.setAttribute("data-schedule-cell",period.index+"-"+scheduleDay);
+          var slotDate=new Date(weekStart);
+          slotDate.setDate(weekStart.getDate()+scheduleDay);
+          if(calendarDateIso(slotDate)===todayIso)slot.classList.add("is-today");
+          if(block){
+            slot.className="teacher-schedule-subject "+calendarScheduleSubjectClass(block.subject)
+              +(block.conflict?" is-conflict":"")
+              +(calendarDateIso(slotDate)===todayIso?" is-today":"");
+            slot.setAttribute("aria-label",block.subject+", "+block.gradeSection+", "+block.teacher+", "
+              +block.room+", "+block.startLabel+" to "+block.endLabel
+              +(block.conflict?", overlapping class schedule":""));
+            slot.title=block.subject+" · "+block.gradeSection+" · "+block.room+" · "
+              +block.teacher+" · "+block.startLabel+" – "+block.endLabel;
+            var subjectName=document.createElement("span");
+            subjectName.className="teacher-schedule-subject-name";
+            subjectName.textContent=block.subject;
+            var subjectMeta=document.createElement("span");
+            subjectMeta.className="teacher-schedule-subject-meta";
+            subjectMeta.textContent=block.gradeSection+" · "+block.room;
+            var subjectTeacher=document.createElement("span");
+            subjectTeacher.className="teacher-schedule-subject-meta";
+            subjectTeacher.textContent=block.teacher+" · "+block.startLabel+" – "+block.endLabel;
+            slot.append(subjectName,subjectMeta,subjectTeacher);
+            renderTeacherScheduleLessonForm(slot,block,weekStart,dayNames);
+          }else{
+            slot.setAttribute("aria-label","No scheduled class");
+            slot.setAttribute("aria-hidden","true");
+          }
+          grid.appendChild(slot);
+        }
+      });
+      if(schedule.conflicts){
+        status.textContent=schedule.conflicts+" overlapping class schedule conflict"
+          +(schedule.conflicts===1?"":"s")+" detected. Review the red blocks in your Class Program.";
+        status.classList.add("is-warning");
+      }else{
+        status.textContent=blocks.length
+          ?blocks.length+" weekly class schedule blocks."
+          :"No subjects are assigned in your saved Class Program.";
+      }
+      if(!blocks.length){
+        renderTeacherScheduleEmpty("No subjects are assigned in your saved Class Program.");
+        return;
+      }
+      updateTeacherScheduleNowIndicator();
+    }
+    function calendarScheduleSubjectClass(subject){
+      var normalized=String(subject||"").toLocaleLowerCase();
+      if(/math/.test(normalized))return "s-math";
+      if(/science|physics|biology|chemistry/.test(normalized))return "s-sci";
+      if(/english|filipino|reading|language/.test(normalized))return "s-eng";
+      if(/history|araling panlipunan|social studies|\bap\b/.test(normalized))return "s-hist";
+      if(/arts|music|mapeh/.test(normalized))return "s-arts";
+      if(/\bpe\b|physical education/.test(normalized))return "s-pe";
+      if(/free period|break|lunch/.test(normalized))return "s-free";
+      return "s-default";
+    }
+    function updateTeacherScheduleNowIndicator(){
+      var grid=$("teacherScheduleGrid");
+      if(!grid)return;
+      var existing=grid.querySelector(".teacher-schedule-now-marker");
+      if(existing)existing.remove();
+      if(calendarState.mode!=="class-schedule"||!calendarState.teacherProfile||calendarState.loading)return;
+      var now=new Date();
+      var weekStart=calendarScheduleWeekStart();
+      var dayIndex=(now.getDay()+6)%7;
+      var shownDays=calendarState.showSaturday?6:5;
+      var nowIso=calendarDateIso(now);
+      var displayedDates=[];
+      for(var index=0;index<shownDays;index++){
+        var displayDate=new Date(weekStart);
+        displayDate.setDate(weekStart.getDate()+index);
+        displayedDates.push(calendarDateIso(displayDate));
+      }
+      if(dayIndex>=shownDays||displayedDates.indexOf(nowIso)<0)return;
+      var minutes=now.getHours()*60+now.getMinutes();
+      var currentPeriod=calendarState.schedulePeriods.find(function(period){
+        return minutes>=period.start&&minutes<period.end;
+      });
+      if(!currentPeriod)return;
+      var marker=document.createElement("div");
+      marker.className="teacher-schedule-now-marker";
+      marker.style.gridColumn=String(dayIndex+2);
+      marker.style.gridRow=String(currentPeriod.row);
+      marker.setAttribute("role","status");
+      marker.setAttribute("aria-label","Current time, "+calendarDateLabel(now,{hour:"numeric",minute:"2-digit"}));
+      grid.appendChild(marker);
+      var periodRow=grid.querySelector('[data-schedule-period="'+currentPeriod.index+'"]');
+      if(periodRow){
+        var progress=(minutes-currentPeriod.start)/(currentPeriod.end-currentPeriod.start);
+        marker.style.transform="translateY("+Math.round(periodRow.getBoundingClientRect().height*progress)+"px)";
+      }
+    }
     function openTeacherCalendarTask(date,task){
       calendarState.activeTaskId=task?task.id:null;
       calendarState.selectedDate=date;
@@ -11191,8 +12885,9 @@
       if($("toolsPage").hidden)return;
       calendarState.currentDate=calendarDateFromIso(task.date);
       calendarState.view="month";
-      $("teacherCalendarMonthView").setAttribute("aria-pressed","true");
-      $("teacherCalendarWeekView").setAttribute("aria-pressed","false");
+      calendarState.selectedDate=task.date;
+      updateTeacherCalendarViewButtons();
+      setTeacherCalendarMode("school-year");
       closeTopbarMiniCalendar(false);
       selectToolPanel("calendarPanel",true);
       openTeacherCalendarTask(task.date,task);
@@ -11212,30 +12907,126 @@
       refreshTopbarDeadlineTasks();
       invalidateTopbarMiniCalendarTasks();
     }
+    function updateTeacherCalendarViewButtons(){
+      $("teacherCalendarMonthView").setAttribute("aria-pressed",String(calendarState.view==="month"));
+      $("teacherCalendarWeekView").setAttribute("aria-pressed",String(calendarState.view==="week"));
+      $("teacherCalendarYearView").setAttribute("aria-pressed",String(calendarState.view==="year"));
+      $("teacherCalendarGridViewLabel").textContent=
+        (calendarState.view==="week"?"Week: ":calendarState.view==="year"?"Year: ":"Month: ")
+        +calendarPeriodLabel(calendarVisibleRange());
+    }
+    function setTeacherCalendarMode(mode){
+      var enteringSchedule=mode==="class-schedule"&&calendarState.mode!=="class-schedule";
+      calendarState.mode=mode;
+      var isSchedule=mode==="class-schedule";
+      if(enteringSchedule)calendarState.currentDate=new Date();
+      updateTeacherCalendarViewButtons();
+      $("teacherCalendarSchoolYearMode").setAttribute("aria-pressed",String(!isSchedule));
+      $("teacherCalendarClassScheduleMode").setAttribute("aria-pressed",String(isSchedule));
+      $("teacherCalendarSchoolYearView").hidden=isSchedule;
+      $("teacherClassScheduleView").hidden=!isSchedule;
+      $("teacherCalendarCalendarControls").hidden=isSchedule;
+      $("teacherScheduleControls").hidden=!isSchedule;
+      $("teacherCalendarPrevious").setAttribute("aria-label",isSchedule?"Previous schedule week":"Previous month");
+      $("teacherCalendarNext").setAttribute("aria-label",isSchedule?"Next schedule week":"Next month");
+      $("teacherCalendarPeriod").textContent=isSchedule
+        ?calendarSchedulePeriodLabel()
+        :calendarPeriodLabel(calendarVisibleRange());
+      if(isSchedule){
+        updateTeacherScheduleWeekControls();
+        renderTeacherClassSchedule();
+      }else{
+        $("teacherCalendarPrevious").disabled=false;
+        $("teacherCalendarNext").disabled=false;
+      }
+    }
+    $("topbarClassScheduleToggle").hidden=accountType!=="teacher";
+    $("topbarClassScheduleToggle").onclick=function(){
+      showDashboardPage("tools");
+      selectToolPanel("calendarPanel",false);
+      setTeacherCalendarMode("class-schedule");
+    };
+    $("teacherCalendarSchoolYearMode").onclick=function(){setTeacherCalendarMode("school-year")};
+    $("teacherCalendarClassScheduleMode").onclick=function(){setTeacherCalendarMode("class-schedule")};
+    $("teacherScheduleTerm").onchange=function(){
+      calendarState.selectedScheduleTerm=this.value;
+      Array.prototype.forEach.call(
+        document.querySelectorAll("#teacherScheduleGrid .teacher-schedule-lesson-form"),
+        function(form){
+          var week=form.elements.week.value;
+          if(!week)return;
+          var status=form.querySelector(".teacher-schedule-competency-status");
+          loadTeacherScheduleCompetencies(form,week,status,false,true);
+        }
+      );
+    };
+    $("teacherScheduleShowSaturday").onchange=function(){
+      calendarState.showSaturday=this.checked;
+      if(calendarState.mode==="class-schedule"){
+        $("teacherCalendarPeriod").textContent=calendarSchedulePeriodLabel();
+        renderTeacherClassSchedule();
+      }
+    };
     $("teacherCalendarPrevious").onclick=function(){
-      if(calendarState.view==="week")calendarState.currentDate.setDate(calendarState.currentDate.getDate()-7);
+      if(calendarState.mode==="class-schedule"||calendarState.view==="week"){
+        if(calendarState.mode==="class-schedule"&&calendarScheduleWeekOffset()<=-1)return;
+        calendarState.currentDate.setDate(calendarState.currentDate.getDate()-7);
+      }else if(calendarState.view==="year"){
+        calendarState.currentDate=new Date(calendarState.currentDate.getFullYear()-1,calendarState.currentDate.getMonth(),1,12);
+      }
       else calendarState.currentDate=new Date(calendarState.currentDate.getFullYear(),calendarState.currentDate.getMonth()-1,1,12);
-      loadTeacherCalendar();
+      if(calendarState.mode==="class-schedule"){
+        $("teacherCalendarPeriod").textContent=calendarSchedulePeriodLabel();
+        updateTeacherScheduleWeekControls();
+        renderTeacherClassSchedule();
+      }else loadTeacherCalendar();
     };
     $("teacherCalendarNext").onclick=function(){
-      if(calendarState.view==="week")calendarState.currentDate.setDate(calendarState.currentDate.getDate()+7);
+      if(calendarState.mode==="class-schedule"||calendarState.view==="week"){
+        if(calendarState.mode==="class-schedule"&&calendarScheduleWeekOffset()>=1)return;
+        calendarState.currentDate.setDate(calendarState.currentDate.getDate()+7);
+      }else if(calendarState.view==="year"){
+        calendarState.currentDate=new Date(calendarState.currentDate.getFullYear()+1,calendarState.currentDate.getMonth(),1,12);
+      }
       else calendarState.currentDate=new Date(calendarState.currentDate.getFullYear(),calendarState.currentDate.getMonth()+1,1,12);
-      loadTeacherCalendar();
+      if(calendarState.mode==="class-schedule"){
+        $("teacherCalendarPeriod").textContent=calendarSchedulePeriodLabel();
+        updateTeacherScheduleWeekControls();
+        renderTeacherClassSchedule();
+      }else loadTeacherCalendar();
     };
     $("teacherCalendarToday").onclick=function(){
       calendarState.currentDate=new Date();
-      loadTeacherCalendar();
+      calendarState.selectedDate=calendarDateIso(calendarState.currentDate);
+      if(calendarState.mode==="class-schedule"){
+        $("teacherCalendarPeriod").textContent=calendarSchedulePeriodLabel();
+        updateTeacherScheduleWeekControls();
+        renderTeacherClassSchedule();
+      }else loadTeacherCalendar();
     };
+    $("teacherSchedulePreviewWeek").onclick=function(){
+      var preview=$("teacherScheduleYearLessons");
+      var isOpening=preview.hidden;
+      preview.hidden=!isOpening;
+      $("teacherSchedulePreviewWeek").setAttribute("aria-pressed",String(isOpening));
+      if(isOpening)loadTeacherScheduleYearLessons();
+    };
+    $("teacherScheduleClearYearLessons").onclick=clearTeacherScheduleYearLessons;
+    $("teacherScheduleCurrentWeek").onclick=function(){setTeacherScheduleWeek(0)};
+    $("teacherScheduleNextWeek").onclick=function(){setTeacherScheduleWeek(1)};
     $("teacherCalendarMonthView").onclick=function(){
       calendarState.view="month";
-      $("teacherCalendarMonthView").setAttribute("aria-pressed","true");
-      $("teacherCalendarWeekView").setAttribute("aria-pressed","false");
+      updateTeacherCalendarViewButtons();
       loadTeacherCalendar();
     };
     $("teacherCalendarWeekView").onclick=function(){
       calendarState.view="week";
-      $("teacherCalendarMonthView").setAttribute("aria-pressed","false");
-      $("teacherCalendarWeekView").setAttribute("aria-pressed","true");
+      updateTeacherCalendarViewButtons();
+      loadTeacherCalendar();
+    };
+    $("teacherCalendarYearView").onclick=function(){
+      calendarState.view="year";
+      updateTeacherCalendarViewButtons();
       loadTeacherCalendar();
     };
     $("teacherCalendarAddTask").onclick=function(){openTeacherCalendarTask(calendarDateIso(calendarState.currentDate))};
@@ -11372,8 +13163,9 @@
       if($("toolsPage").hidden)return;
       calendarState.currentDate=calendarDateFromIso(miniCalendarSelectedDate);
       calendarState.view="month";
-      $("teacherCalendarMonthView").setAttribute("aria-pressed","true");
-      $("teacherCalendarWeekView").setAttribute("aria-pressed","false");
+      calendarState.selectedDate=miniCalendarSelectedDate;
+      updateTeacherCalendarViewButtons();
+      setTeacherCalendarMode("school-year");
       closeTopbarMiniCalendar(false);
       selectToolPanel("calendarPanel",true);
     };
@@ -12452,9 +14244,120 @@
   (function(){
     var desktop=window.gradePortal;
     var button=$("createDataBackupButton");
+    var downloadButton=$("downloadDataTransferButton");
+    var uploadButton=$("uploadDataTransferButton");
+    var transferFile=$("dataTransferFile");
     var notice=$("dataBackupNotice");
     var status=$("dataBackupStatus");
-    if(!desktop||!desktop.createDataBackup||!button)return;
+    function setBusy(busy){
+      button.disabled=busy;
+      downloadButton.disabled=busy;
+      uploadButton.disabled=busy;
+    }
+    function showFailure(error){
+      notice.classList.add("error");
+      notice.textContent=error.message||String(error);
+    }
+    function readBrowserStorage(){
+      var browserStorage={};
+      for(var index=0;index<window.localStorage.length;index++){
+        var key=window.localStorage.key(index);
+        if(key!==null)browserStorage[key]=window.localStorage.getItem(key);
+      }
+      return browserStorage;
+    }
+    function replaceBrowserStorage(browserStorage){
+      var previous=[];
+      for(var index=0;index<window.localStorage.length;index++){
+        var key=window.localStorage.key(index);
+        if(key!==null)previous.push([key,window.localStorage.getItem(key)]);
+      }
+      try{
+        window.localStorage.clear();
+        Object.keys(browserStorage).forEach(function(key){
+          window.localStorage.setItem(key,browserStorage[key]);
+        });
+      }catch(error){
+        try{
+          window.localStorage.clear();
+          previous.forEach(function(entry){window.localStorage.setItem(entry[0],entry[1])});
+        }catch(restoreError){
+          throw new Error("The portal data was restored, but this browser could not restore its previous local settings: "+restoreError.message);
+        }
+        throw error;
+      }
+    }
+    async function readErrorMessage(response){
+      try{
+        var result=await response.json();
+        return result.error||"The data transfer could not be completed.";
+      }catch(error){
+        return "The data transfer could not be completed.";
+      }
+    }
+    downloadButton.onclick=async function(){
+      setBusy(true);
+      notice.classList.remove("error");
+      notice.textContent="Preparing your transfer file…";
+      try{
+        var response=await fetch("/api/data/backup/export",{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({browserStorage:readBrowserStorage()})
+        });
+        if(!response.ok)throw new Error(await readErrorMessage(response));
+        var fileUrl=URL.createObjectURL(await response.blob());
+        var link=document.createElement("a");
+        link.href=fileUrl;
+        link.download="GraceDesk-Backup-"+new Date().toISOString().slice(0,10)+".zip";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(function(){URL.revokeObjectURL(fileUrl)},1000);
+        notice.textContent="Transfer file downloaded. Copy the ZIP file to your other device.";
+      }catch(error){
+        showFailure(error);
+      }finally{
+        setBusy(false);
+      }
+    };
+    uploadButton.onclick=function(){transferFile.click()};
+    transferFile.onchange=async function(){
+      var file=transferFile.files&&transferFile.files[0];
+      transferFile.value="";
+      if(!file)return;
+      if(!window.confirm("Uploading this file replaces all portal data on this device. Continue?"))return;
+      setBusy(true);
+      notice.classList.remove("error");
+      notice.textContent="Checking and restoring the transfer file…";
+      try{
+        var response=await fetch("/api/data/backup/restore",{
+          method:"POST",
+          headers:{"Content-Type":"application/zip"},
+          body:file
+        });
+        if(!response.ok)throw new Error(await readErrorMessage(response));
+        var result=await response.json();
+        var storageWarning="";
+        try{
+          replaceBrowserStorage(result.browserStorage);
+        }catch(error){
+          storageWarning=" Some browser-only settings could not be transferred: "+error.message;
+        }
+        notice.textContent="Data restored. Reloading so you can sign in to the transferred account…"+storageWarning;
+        window.setTimeout(function(){window.location.reload()},900);
+      }catch(error){
+        showFailure(error);
+      }finally{
+        setBusy(false);
+      }
+    };
+    if(!desktop||!desktop.createDataBackup||!button){
+      button.textContent="Download backup file";
+      button.onclick=function(){downloadButton.click()};
+      status.textContent="Portable file transfer is available here. Local backup history is available in the installed app.";
+      return;
+    }
     async function refreshBackups(){
       try{
         var backups=await desktop.listDataBackups();
@@ -12469,7 +14372,7 @@
       }
     }
     button.onclick=async function(){
-      button.disabled=true;
+      setBusy(true);
       notice.classList.remove("error");
       notice.textContent="Creating a local backup…";
       try{
@@ -12477,10 +14380,9 @@
         notice.textContent="Backup created successfully in the protected local backup folder.";
         await refreshBackups();
       }catch(error){
-        notice.classList.add("error");
-        notice.textContent="Backup failed: "+error.message;
+        showFailure(new Error("Backup failed: "+error.message));
       }finally{
-        button.disabled=false;
+        setBusy(false);
       }
     };
     refreshBackups();
@@ -12763,7 +14665,7 @@
             ?Boolean(studentRecord&&studentRecord.statusInherited)
             :false;
       });
-      $("attendanceHead").querySelectorAll(".attendance-day-type,.attendance-no-class-reason").forEach(function(input){input.disabled=false});
+      restoreAttendanceHeaderControls();
       this.value="";
     }
   };
@@ -12879,7 +14781,7 @@
             ?Boolean(studentRecord&&studentRecord.statusInherited)
             :false;
       });
-      $("attendanceHead").querySelectorAll(".attendance-day-type,.attendance-no-class-reason").forEach(function(input){input.disabled=false});
+      restoreAttendanceHeaderControls();
       button.disabled=!attendanceData||attendanceData.students.length===0;
       $("clearAttendanceMonth").disabled=!attendanceData||attendanceData.month!==selectedAttendanceMonth()
         ||attendanceData.students.length===0;
@@ -13831,13 +15733,383 @@
   $("readingAddStudent").onclick=function(){showDashboardPage("students")};
   var teacherProfileSchoolFieldIds=new Set([
     "teacherProfileSchoolYear","teacherProfileFirstDayOfSchool","teacherProfileEndOfSchoolYear","teacherProfileSchoolName","teacherProfileSchoolId","teacherProfileRegion",
-    "teacherProfileDivision","teacherProfileDistrict","teacherProfileSchoolHead","teacherProfileSchoolHeadPosition"
+    "teacherProfileDivision","teacherProfileDistrict","teacherProfileSchoolHead","teacherProfileSchoolHeadPosition","teacherProfileDistrictSupervisor"
   ]);
+  function calculateTeacherLengthOfService(firstAppointmentDate,today){
+    var match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(firstAppointmentDate||""));
+    if(!match)return "";
+    var appointmentYear=Number(match[1]);
+    var appointmentMonth=Number(match[2]);
+    var appointmentDay=Number(match[3]);
+    var appointmentDate=new Date(appointmentYear,appointmentMonth-1,appointmentDay);
+    if(appointmentDate.getFullYear()!==appointmentYear
+      ||appointmentDate.getMonth()!==appointmentMonth-1
+      ||appointmentDate.getDate()!==appointmentDay)return "";
+    var currentDate=today||new Date();
+    var years=currentDate.getFullYear()-appointmentYear;
+    if(currentDate.getMonth()<appointmentMonth-1
+      ||(currentDate.getMonth()===appointmentMonth-1&&currentDate.getDate()<appointmentDay))years-=1;
+    years=Math.max(0,years);
+    return years+(years===1?" Year":" Years");
+  }
+  function updateTeacherLengthOfService(){
+    $("teacherProfileLengthOfService").value=calculateTeacherLengthOfService(
+      $("teacherProfileFirstAppointmentDate").value
+    );
+  }
+  function parseTeacherClassProgramTime(value){
+    var normalizedValue=String(value).trim();
+    var match=/^([01]\d|2[0-3]):([0-5]\d)$/.exec(normalizedValue);
+    if(match){
+      var hours=Number(match[1]);
+      return{
+        value:match[1]+":"+match[2],
+        minutes:hours*60+Number(match[2])
+      };
+    }
+    match=/^(0?[1-9]|1[0-2]):([0-5]\d)\s*(AM|PM)$/i.exec(normalizedValue);
+    if(!match)return null;
+    var hours=Number(match[1])%12;
+    if(match[3].toUpperCase()==="PM")hours+=12;
+    var minutes=Number(match[2]);
+    return{
+      value:String(hours).padStart(2,"0")+":"+match[2],
+      minutes:hours*60+minutes
+    };
+  }
+  function formatTeacherClassProgramTime(value){
+    var match=/^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(value));
+    if(!match)return value;
+    var hours=Number(match[1]);
+    var meridiem=hours>=12?"PM":"AM";
+    var displayHour=hours%12||12;
+    return String(displayHour).padStart(2,"0")+":"+match[2]+" "+meridiem;
+  }
+  var classProgramManualSubjectValue="__add_subject_manually__";
+  var teacherClassProgramSubjectDefaults=[];
+  var pendingTeacherClassProgramSubjectSelect=null;
+  function normalizeTeacherClassProgramSubject(value){
+    var subject=String(value).replace(/\s+/g," ").trim();
+    return /^filipino 5\s*\([^)]*\)$/i.test(subject)?"Filipino":subject;
+  }
+  function uniqueTeacherClassProgramSubjects(values){
+    var labels=[];
+    var seen=new Set();
+    values.forEach(function(value){
+      var label=normalizeTeacherClassProgramSubject(value);
+      var key=label.toLowerCase();
+      if(label&&!seen.has(key)){
+        seen.add(key);
+        labels.push(label);
+      }
+    });
+    return labels;
+  }
+  function createTeacherClassProgramSubjectOption(label,value){
+    var option=document.createElement("option");
+    option.value=value;
+    option.textContent=label;
+    return option;
+  }
+  function renderTeacherClassProgramSubjects(subjectValues,customSubjects){
+    var cells=Array.prototype.slice.call(document.querySelectorAll(".class-program-subject-cell"));
+    if(cells.length!==43)throw new Error("The class program subject cells could not be loaded.");
+    teacherClassProgramSubjectDefaults=uniqueTeacherClassProgramSubjects(cells.map(function(cell){return cell.dataset.subject}));
+    var savedSubjects=Array.isArray(subjectValues)?subjectValues:[];
+    teacherClassProgramCustomSubjects=uniqueTeacherClassProgramSubjects(
+      (Array.isArray(customSubjects)?customSubjects:[]).concat(savedSubjects.filter(function(subject){
+        return !teacherClassProgramSubjectDefaults.some(function(defaultSubject){
+          return defaultSubject.toLowerCase()===normalizeTeacherClassProgramSubject(subject).toLowerCase();
+        });
+      }))
+    ).filter(function(subject){
+      return !teacherClassProgramSubjectDefaults.some(function(defaultSubject){return defaultSubject.toLowerCase()===subject.toLowerCase()});
+    });
+    teacherClassProgramSavedCustomSubjects=teacherClassProgramCustomSubjects.slice();
+    teacherClassProgramSubjectSelects=cells.map(function(cell,index){
+      var select=cell.querySelector("select.class-program-subject");
+      if(!select){
+        select=document.createElement("select");
+        select.id="classProgramSubject"+index;
+        select.className="class-program-subject";
+        var row=cell.parentElement;
+        var rowIndex=Array.prototype.indexOf.call(row.parentElement.rows,row);
+        var cellIndex=Array.prototype.indexOf.call(row.cells,cell);
+        var day=row.cells[cellIndex].colSpan>1
+          ?"activity"
+          :row.parentElement.rows[0].cells[cellIndex].textContent.trim();
+        select.setAttribute("aria-label","Period "+rowIndex+" "+day+" subject or activity");
+        cell.textContent="";
+        cell.appendChild(select);
+        select.addEventListener("change",function(){
+          if(this.value===classProgramManualSubjectValue){
+            this.value=this.dataset.validValue;
+            pendingTeacherClassProgramSubjectSelect=this;
+            $("classProgramSubjectName").value="";
+            $("classProgramSubjectName").setCustomValidity("");
+            $("classProgramSubjectDialog").showModal();
+            $("classProgramSubjectName").focus();
+            return;
+          }
+          this.dataset.validValue=this.value;
+          updateTeacherClassProgramDirtyState();
+          $("teacherClassProgramError").textContent="";
+          $("teacherClassProgramNotice").textContent="";
+        });
+      }
+      var defaultSubject=normalizeTeacherClassProgramSubject(cell.dataset.subject);
+      var savedSubject=typeof savedSubjects[index]==="string"
+        ?normalizeTeacherClassProgramSubject(savedSubjects[index])
+        :defaultSubject;
+      var options=uniqueTeacherClassProgramSubjects(teacherClassProgramSubjectDefaults.concat(teacherClassProgramCustomSubjects));
+      if(savedSubject&&!options.some(function(subject){return subject.toLowerCase()===savedSubject.toLowerCase()})){
+        teacherClassProgramCustomSubjects.push(savedSubject);
+        options.push(savedSubject);
+      }
+      select.textContent="";
+      options.forEach(function(subject){select.appendChild(createTeacherClassProgramSubjectOption(subject,subject))});
+      select.appendChild(createTeacherClassProgramSubjectOption("Add manually...",classProgramManualSubjectValue));
+      select.value=options.find(function(subject){return subject.toLowerCase()===savedSubject.toLowerCase()})||defaultSubject;
+      select.dataset.savedValue=select.value;
+      select.dataset.validValue=select.value;
+      return select;
+    });
+    teacherClassProgramSavedCustomSubjects=teacherClassProgramCustomSubjects.slice();
+  }
+  function insertTeacherClassProgramSubjectOption(label){
+    teacherClassProgramSubjectSelects.forEach(function(select){
+      var exists=Array.prototype.some.call(select.options,function(option){
+        return option.value.toLowerCase()===label.toLowerCase();
+      });
+      if(!exists){
+        var manualOption=select.querySelector('option[value="'+classProgramManualSubjectValue+'"]');
+        select.insertBefore(createTeacherClassProgramSubjectOption(label,label),manualOption);
+      }
+    });
+  }
+  $("classProgramSubjectDialog").addEventListener("cancel",function(){
+    pendingTeacherClassProgramSubjectSelect=null;
+  });
+  $("cancelClassProgramSubject").addEventListener("click",function(){
+    pendingTeacherClassProgramSubjectSelect=null;
+    $("classProgramSubjectDialog").close();
+  });
+  $("addClassProgramSubject").addEventListener("click",function(){
+    var input=$("classProgramSubjectName");
+    var label=normalizeTeacherClassProgramSubject(input.value);
+    input.setCustomValidity(label?"":"Enter a subject or activity name.");
+    if(!input.checkValidity()){
+      input.reportValidity();
+      return;
+    }
+    var existing=teacherClassProgramSubjectDefaults.concat(teacherClassProgramCustomSubjects).find(function(subject){
+      return subject.toLowerCase()===label.toLowerCase();
+    });
+    var selectedSubject=existing||label;
+    if(!existing){
+      if(teacherClassProgramCustomSubjects.length>=50){
+        input.setCustomValidity("The shared list can contain up to 50 custom subjects or activities.");
+        input.reportValidity();
+        return;
+      }
+      teacherClassProgramCustomSubjects.push(label);
+      insertTeacherClassProgramSubjectOption(label);
+    }
+    if(pendingTeacherClassProgramSubjectSelect){
+      pendingTeacherClassProgramSubjectSelect.value=selectedSubject;
+      pendingTeacherClassProgramSubjectSelect.dataset.validValue=selectedSubject;
+    }
+    pendingTeacherClassProgramSubjectSelect=null;
+    $("classProgramSubjectDialog").close();
+    updateTeacherClassProgramDirtyState();
+    $("teacherClassProgramError").textContent="";
+    $("teacherClassProgramNotice").textContent="";
+  });
+  function teacherClassProgramTimeValue(minutes){
+    return String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
+  }
+  function recalculateTeacherClassProgramTimes(changedInput){
+    var startInputs=Array.prototype.slice.call(document.querySelectorAll(".class-program-time-start"));
+    var endInputs=Array.prototype.slice.call(document.querySelectorAll(".class-program-time-end"));
+    var minuteInputs=Array.prototype.slice.call(document.querySelectorAll(".class-program-minutes"));
+    startInputs.concat(endInputs,minuteInputs).forEach(function(input){input.setCustomValidity("")});
+    var firstStart=parseTeacherClassProgramTime(startInputs[0].value);
+    if(!firstStart){
+      startInputs[0].setCustomValidity("Choose a valid start time.");
+      return false;
+    }
+    var schedule=[];
+    var nextStart=firstStart.minutes;
+    for(var index=0;index<minuteInputs.length;index++){
+      var minutesValue=minuteInputs[index].value.trim();
+      var duration=Number(minutesValue);
+      if(!minutesValue||!Number.isInteger(duration)||duration<1||duration>1439){
+        minuteInputs[index].setCustomValidity("Enter a whole number of minutes from 1 to 1439.");
+        return false;
+      }
+      var endMinutes=nextStart+duration;
+      if(endMinutes>1439){
+        (changedInput||minuteInputs[index]).setCustomValidity("The class program must end before midnight.");
+        return false;
+      }
+      schedule.push({start:nextStart,end:endMinutes});
+      nextStart=endMinutes;
+    }
+    schedule.forEach(function(period,index){
+      var startValue=teacherClassProgramTimeValue(period.start);
+      var endValue=teacherClassProgramTimeValue(period.end);
+      startInputs[index].value=startValue;
+      endInputs[index].value=endValue;
+      startInputs[index].dataset.validValue=startValue;
+      endInputs[index].dataset.validValue=endValue;
+      minuteInputs[index].dataset.validValue=minuteInputs[index].value;
+      $("classProgramStartDisplay"+index).textContent=formatTeacherClassProgramTime(startValue);
+      $("classProgramEndDisplay"+index).textContent=formatTeacherClassProgramTime(endValue);
+    });
+    return true;
+  }
+  function updateTeacherClassProgramSchedule(input){
+    if(input.id==="classProgramEnd0"){
+      var startTime=parseTeacherClassProgramTime($("classProgramStart0").value);
+      var endTime=parseTeacherClassProgramTime(input.value);
+      if(!startTime||!endTime||endTime.minutes<=startTime.minutes){
+        input.setCustomValidity("The first period end time must be after its start time.");
+        return false;
+      }
+      $("classProgramMinutes0").value=String(endTime.minutes-startTime.minutes);
+    }
+    return recalculateTeacherClassProgramTimes(input);
+  }
+  function beginTeacherClassProgramTimeEdit(input){
+    if(!input.hidden||input.disabled)return;
+    var display=$(input.id.replace(/(\d+)$/,"Display$1"));
+    display.hidden=true;
+    display.setAttribute("aria-expanded","true");
+    input.hidden=false;
+    input.focus();
+    if(typeof input.showPicker==="function"){
+      try{
+        input.showPicker();
+      }catch(error){
+        if(error.name!=="NotAllowedError"&&error.name!=="InvalidStateError")throw error;
+      }
+    }
+  }
+  function finishTeacherClassProgramTimeEdit(input, cancel, focusDisplay){
+    var display=$(input.id.replace(/(\d+)$/,"Display$1"));
+    if(cancel){
+      input.value=input.dataset.validValue;
+      if(input.id==="classProgramEnd0"){
+        $("classProgramMinutes0").value=$("classProgramMinutes0").dataset.validValue;
+      }
+      input.setCustomValidity("");
+      recalculateTeacherClassProgramTimes();
+    }else{
+      if(!updateTeacherClassProgramSchedule(input)){
+        $("teacherClassProgramError").textContent="Choose valid times and whole-minute durations that fit within the day.";
+        input.reportValidity();
+        return false;
+      }
+    }
+    input.hidden=true;
+    display.hidden=false;
+    display.setAttribute("aria-expanded","false");
+    updateTeacherClassProgramDirtyState();
+    if(focusDisplay)display.focus();
+    return true;
+  }
+  function renderTeacherClassProgram(periods,subjectValues,customSubjects){
+    var startInputs=Array.prototype.slice.call(document.querySelectorAll(".class-program-time-start"));
+    var endInputs=Array.prototype.slice.call(document.querySelectorAll(".class-program-time-end"));
+    var minuteInputs=Array.prototype.slice.call(document.querySelectorAll(".class-program-minutes"));
+    renderTeacherClassProgramSubjects(subjectValues,customSubjects);
+    if(periods!==null&&periods!==undefined&&(!Array.isArray(periods)||periods.length!==startInputs.length)){
+      throw new Error("The saved class program could not be loaded. Please contact support.");
+    }
+    startInputs.forEach(function(startInput,index){
+      var period=periods&&periods[index];
+      var startValue=period?period.start:startInput.dataset.defaultValue;
+      var endValue=period?period.end:endInputs[index].dataset.defaultValue;
+      startInput.value=startValue;
+      endInputs[index].value=endValue;
+      startInput.dataset.savedValue=startValue;
+      endInputs[index].dataset.savedValue=endValue;
+      var startTime=parseTeacherClassProgramTime(startValue);
+      var endTime=parseTeacherClassProgramTime(endValue);
+      var duration=period&&Number.isInteger(period.minutes)
+        ?period.minutes
+        :startTime&&endTime?endTime.minutes-startTime.minutes:minuteInputs[index].dataset.defaultValue;
+      minuteInputs[index].value=String(duration);
+      minuteInputs[index].dataset.savedValue=minuteInputs[index].value;
+      startInput.disabled=index>0;
+      endInputs[index].disabled=index>0;
+      $("classProgramStartDisplay"+index).disabled=index>0;
+      $("classProgramEndDisplay"+index).disabled=index>0;
+      $("classProgramStartDisplay"+index).setAttribute("aria-label",index>0
+        ?"Period "+(index+1)+" start time; follows the previous period"
+        :"Edit period 1 start time");
+      $("classProgramEndDisplay"+index).setAttribute("aria-label",index>0
+        ?"Period "+(index+1)+" end time; calculated from minutes"
+        :"Edit period 1 end time");
+      startInput.hidden=true;
+      endInputs[index].hidden=true;
+      $("classProgramStartDisplay"+index).hidden=false;
+      $("classProgramEndDisplay"+index).hidden=false;
+      $("classProgramStartDisplay"+index).setAttribute("aria-expanded","false");
+      $("classProgramEndDisplay"+index).setAttribute("aria-expanded","false");
+    });
+    teacherClassProgramDirty=false;
+    recalculateTeacherClassProgramTimes();
+    updateTeacherClassProgramDirtyState();
+  }
   function updateTeacherProfileDirtyState(){
     teacherProfileDetailsDirty=teacherProfileBasicDirty||teacherProfileSchoolDirty;
-    teacherProfileDirty=teacherProfileDetailsDirty||teacherSubjectsDirty;
+    teacherProfileDirty=teacherProfileDetailsDirty||teacherSubjectsDirty||teacherClassProgramDirty;
   }
-  ["teacherProfileName","teacherProfilePosition","teacherProfileEmail","teacherProfileClassroom","teacherProfileSectionsHandled","teacherProfileSchoolYear","teacherProfileFirstDayOfSchool","teacherProfileEndOfSchoolYear","teacherProfileSchoolName","teacherProfileSchoolId","teacherProfileRegion","teacherProfileDivision","teacherProfileDistrict","teacherProfileSchoolHead","teacherProfileSchoolHeadPosition"].forEach(function(id){
+  function updateTeacherClassProgramDirtyState(){
+    teacherClassProgramDirty=Array.prototype.some.call(
+      document.querySelectorAll(".class-program-time-start,.class-program-time-end,.class-program-minutes,.class-program-subject"),
+      function(input){return input.value!==input.dataset.savedValue}
+    )||teacherClassProgramCustomSubjects.length!==teacherClassProgramSavedCustomSubjects.length
+      ||teacherClassProgramCustomSubjects.some(function(subject,index){return subject!==teacherClassProgramSavedCustomSubjects[index]});
+    updateTeacherProfileDirtyState();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".time-range"),function(container){
+    container.addEventListener("click",function(event){
+      var field=event.target.closest(".time-input");
+      var inputs=container.querySelectorAll("input");
+      var bounds=container.getBoundingClientRect();
+      var input=field?field.querySelector("input"):inputs[event.clientX<bounds.left+bounds.width/2?0:1];
+      if(input.hidden)beginTeacherClassProgramTimeEdit(input);
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".class-program-time-start,.class-program-time-end,.class-program-minutes"),function(input){
+    var updateProgramTime=function(){
+      updateTeacherClassProgramSchedule(this);
+      updateTeacherClassProgramDirtyState();
+      $("teacherClassProgramError").textContent="";
+      $("teacherClassProgramNotice").textContent="";
+    };
+    input.addEventListener("input",updateProgramTime);
+    if(input.classList.contains("class-program-minutes")){
+      input.addEventListener("change",function(){
+        if(!updateTeacherClassProgramSchedule(this))this.reportValidity();
+      });
+    }else{
+      input.addEventListener("change",function(){finishTeacherClassProgramTimeEdit(this,false,true)});
+      input.addEventListener("blur",function(){finishTeacherClassProgramTimeEdit(this,false,false)});
+      input.addEventListener("keydown",function(event){
+        if(event.key==="Enter"){
+          event.preventDefault();
+          finishTeacherClassProgramTimeEdit(this,false,true);
+        }else if(event.key==="Escape"){
+          event.preventDefault();
+          finishTeacherClassProgramTimeEdit(this,true,true);
+        }
+      });
+    }
+  });
+  ["teacherProfileName","teacherProfilePosition","teacherProfileEligibility","teacherProfileEducationalQualification","teacherProfileFirstAppointmentDate","teacherProfileLatestAppointmentDate","teacherProfileLengthOfService","teacherProfileEmail","teacherProfileClassroom","teacherProfileSectionsHandled","teacherProfileSchoolYear","teacherProfileFirstDayOfSchool","teacherProfileEndOfSchoolYear","teacherProfileSchoolName","teacherProfileSchoolId","teacherProfileRegion","teacherProfileDivision","teacherProfileDistrict","teacherProfileSchoolHead","teacherProfileSchoolHeadPosition","teacherProfileDistrictSupervisor"].forEach(function(id){
     $(id).addEventListener("input",function(){
       var isSchoolField=teacherProfileSchoolFieldIds.has(id);
       if(isSchoolField)teacherProfileSchoolDirty=true;
@@ -13855,6 +16127,7 @@
         syncEnglishLessonPlanProfileFields();
       }
       if(id==="teacherProfileSectionsHandled")syncTeacherSectionRenamePasswordField();
+      if(id==="teacherProfileFirstAppointmentDate")updateTeacherLengthOfService();
     });
   });
   $("teacherProfileSubjectsHandled").addEventListener("change",function(){
@@ -13920,6 +16193,7 @@
       profileTab.tabIndex=selected?0:-1;
       $(profileTab.getAttribute("aria-controls")).hidden=!selected;
     });
+    $("teacherPasswordForm").hidden=tab.id!=="teacherProfileBasicTab";
   }
   teacherProfileTabs.forEach(function(tab){
     tab.addEventListener("click",function(){selectTeacherProfileTab(tab)});
@@ -13937,6 +16211,7 @@
       nextTab.focus();
     });
   });
+  selectTeacherProfileTab($("teacherProfileClassProgramTab"));
   function firstInvalidTeacherProfileField(fieldIds){
     for(var index=0;index<fieldIds.length;index++){
       var field=$(fieldIds[index]);
@@ -13992,7 +16267,9 @@
     }
     var profileFieldIds=[
       "teacherProfileName","teacherProfilePosition","teacherProfileEmail",
-      "teacherProfileClassroom","teacherProfileSectionsHandled"
+      "teacherProfileClassroom","teacherProfileSectionsHandled","teacherProfileEligibility",
+      "teacherProfileEducationalQualification","teacherProfileFirstAppointmentDate",
+      "teacherProfileLatestAppointmentDate","teacherProfileLengthOfService"
     ];
     if(sectionRename)profileFieldIds.push("teacherProfileSectionRenamePassword");
     var invalidField=firstInvalidTeacherProfileField(profileFieldIds);
@@ -14007,6 +16284,11 @@
       var profileData={
         name:$("teacherProfileName").value,
         position:$("teacherProfilePosition").value,
+        eligibility:$("teacherProfileEligibility").value,
+        educationalQualification:$("teacherProfileEducationalQualification").value,
+        firstAppointmentDate:$("teacherProfileFirstAppointmentDate").value,
+        latestAppointmentDate:$("teacherProfileLatestAppointmentDate").value,
+        lengthOfService:$("teacherProfileLengthOfService").value,
         email:$("teacherProfileEmail").value,
         classroomNumber:$("teacherProfileClassroom").value,
         sectionsHandled:sectionsToSave
@@ -14033,6 +16315,15 @@
         });
         if(activeStudentSection.toLocaleLowerCase()===sectionRename.from.toLocaleLowerCase()){
           activeStudentSection=sectionRename.to;
+          if(studentSectionPreferenceSaved){
+            try{
+              persistActiveStudentSection();
+            }catch(error){
+              studentSectionPreferenceSaved=false;
+              $("studentNotice").textContent=error.message;
+              $("studentNotice").classList.add("error");
+            }
+          }
         }
         if(teacherSubjectSection.toLocaleLowerCase()===sectionRename.from.toLocaleLowerCase()){
           teacherSubjectSection=sectionRename.to;
@@ -14040,6 +16331,11 @@
       }
       $("teacherProfileName").value=result.name;
       $("teacherProfilePosition").value=result.position||"";
+      $("teacherProfileEligibility").value=result.eligibility||"";
+      $("teacherProfileEducationalQualification").value=result.educationalQualification||"";
+      $("teacherProfileFirstAppointmentDate").value=result.firstAppointmentDate||"";
+      $("teacherProfileLatestAppointmentDate").value=result.latestAppointmentDate||"";
+      updateTeacherLengthOfService();
       $("teacherProfileEmail").value=result.email;
       $("teacherProfileClassroom").value=result.classroomNumber;
       $("teacherProfileSection").value=result.section||"";
@@ -14078,7 +16374,7 @@
     var invalidField=firstInvalidTeacherProfileField([
       "teacherProfileSchoolYear","teacherProfileFirstDayOfSchool","teacherProfileEndOfSchoolYear","teacherProfileSchoolName","teacherProfileSchoolId",
       "teacherProfileRegion","teacherProfileDivision","teacherProfileDistrict",
-      "teacherProfileSchoolHead","teacherProfileSchoolHeadPosition"
+      "teacherProfileSchoolHead","teacherProfileSchoolHeadPosition","teacherProfileDistrictSupervisor"
     ]);
     if(invalidField){
       invalidField.reportValidity();
@@ -14108,7 +16404,8 @@
           division:$("teacherProfileDivision").value,
           district:$("teacherProfileDistrict").value,
           schoolHead:$("teacherProfileSchoolHead").value,
-          schoolHeadPosition:$("teacherProfileSchoolHeadPosition").value
+          schoolHeadPosition:$("teacherProfileSchoolHeadPosition").value,
+          districtSupervisor:$("teacherProfileDistrictSupervisor").value
         })
       });
       updateSavedTeacherProfileIdentity(result);
@@ -14123,6 +16420,7 @@
       $("teacherProfileDistrict").value=result.district||"";
       $("teacherProfileSchoolHead").value=result.schoolHead||"";
       $("teacherProfileSchoolHeadPosition").value=result.schoolHeadPosition||"";
+      $("teacherProfileDistrictSupervisor").value=result.districtSupervisor||"";
       syncEnglishLessonPlanProfileFields();
       teacherProfileSchoolDirty=false;
       updateTeacherProfileDirtyState();
@@ -14136,8 +16434,123 @@
       button.textContent="Save School Info";
     }
   }
+  async function saveTeacherClassProgram(){
+    var button=$("saveTeacherClassProgram");
+    $("teacherClassProgramError").textContent="";
+    $("teacherClassProgramNotice").textContent="";
+    var programInputs=Array.prototype.slice.call(document.querySelectorAll(".class-program-time-start,.class-program-time-end,.class-program-minutes"));
+    var invalidInput=programInputs.find(function(input){return !input.checkValidity()});
+    if(invalidInput){
+      if(invalidInput.hidden&&!invalidInput.disabled)beginTeacherClassProgramTimeEdit(invalidInput);
+      invalidInput.reportValidity();
+      return;
+    }
+    button.disabled=true;
+    button.setAttribute("aria-busy","true");
+    button.textContent="Saving...";
+    try{
+      var periods=Array.from(document.querySelectorAll(".class-program-time-start"),function(startInput,index){
+        return {
+          start:parseTeacherClassProgramTime(startInput.value).value,
+          end:parseTeacherClassProgramTime($("classProgramEnd"+index).value).value
+        };
+      });
+      var subjectSelections=teacherClassProgramSubjectSelects.map(function(select){return select.value});
+      var result=await api("/api/teacher/profile/class-program",{
+        method:"PUT",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          periods:periods,
+          subjects:subjectSelections,
+          customSubjects:teacherClassProgramCustomSubjects
+        })
+      });
+      renderTeacherClassProgram(result.classProgram,result.classProgramSubjects,result.classProgramCustomSubjects);
+      if(calendarState.teacherProfile){
+        calendarState.teacherProfile.classProgram=result.classProgram;
+        calendarState.teacherProfile.classProgramSubjects=result.classProgramSubjects;
+        calendarState.teacherProfile.classProgramCustomSubjects=result.classProgramCustomSubjects;
+        if(calendarState.mode==="class-schedule")renderTeacherClassSchedule();
+      }
+      updateTeacherProfileDirtyState();
+      $("teacherClassProgramNotice").textContent="Class Program saved to your signed-in account.";
+    }catch(error){
+      $("teacherClassProgramError").textContent=error.message;
+    }finally{
+      button.disabled=false;
+      button.removeAttribute("aria-busy");
+      button.textContent="Save Class Program";
+    }
+  }
+  async function downloadTeacherClassProgram(){
+    var select=$("teacherClassProgramDownloadType");
+    var programType=select.value;
+    if(!programType)return;
+    $("teacherClassProgramError").textContent="";
+    $("teacherClassProgramNotice").textContent="";
+    var programInputs=Array.prototype.slice.call(document.querySelectorAll(".class-program-time-start,.class-program-time-end,.class-program-minutes"));
+    var invalidInput=programType==="class"?programInputs.find(function(input){return !input.checkValidity()}):null;
+    if(invalidInput){
+      if(invalidInput.hidden&&!invalidInput.disabled)beginTeacherClassProgramTimeEdit(invalidInput);
+      invalidInput.reportValidity();
+      select.value="";
+      return;
+    }
+    select.disabled=true;
+    select.setAttribute("aria-busy","true");
+    try{
+      var exportData={programType:programType};
+      if(programType==="class"){
+        exportData.periods=Array.from(document.querySelectorAll(".class-program-time-start"),function(startInput,index){
+          return {
+            start:parseTeacherClassProgramTime(startInput.value).value,
+            end:parseTeacherClassProgramTime($("classProgramEnd"+index).value).value
+          };
+        });
+        exportData.subjects=teacherClassProgramSubjectSelects.map(function(select){return select.value});
+        exportData.customSubjects=teacherClassProgramCustomSubjects;
+      }
+      var response=await fetch("/api/teacher/profile/class-program/export",{
+        method:"POST",
+        credentials:"same-origin",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(exportData)
+      });
+      if(!response.ok){
+        var errorResult=await response.json().catch(function(){return {}});
+        throw new Error(errorResult.error||"Unable to export the selected program.");
+      }
+      var contentType=response.headers.get("content-type")||"";
+      if(!/^application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document(?:;|$)/i.test(contentType)){
+        throw new Error("The server response is not a Word document.");
+      }
+      var disposition=response.headers.get("content-disposition")||"";
+      var filenameMatch=disposition.match(/filename="([^"]+)"/i);
+      if(!filenameMatch||!/\.docx$/i.test(filenameMatch[1])){
+        throw new Error("The server did not provide a Word document filename.");
+      }
+      var objectUrl=URL.createObjectURL(await response.blob());
+      var link=document.createElement("a");
+      link.href=objectUrl;
+      link.download=filenameMatch[1];
+      link.style.display="none";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(function(){URL.revokeObjectURL(objectUrl)},1000);
+      $("teacherClassProgramNotice").textContent="Program downloaded as "+filenameMatch[1]+".";
+    }catch(error){
+      $("teacherClassProgramError").textContent="Could not download the selected program: "+error.message;
+    }finally{
+      select.disabled=false;
+      select.removeAttribute("aria-busy");
+      select.value="";
+    }
+  }
   $("saveTeacherBasicProfile").addEventListener("click",saveTeacherBasicProfile);
   $("saveTeacherSchoolProfile").addEventListener("click",saveTeacherSchoolProfile);
+  $("saveTeacherClassProgram").addEventListener("click",saveTeacherClassProgram);
+  $("teacherClassProgramDownloadType").addEventListener("change",downloadTeacherClassProgram);
   $("teacherProfileForm").addEventListener("submit",function(event){event.preventDefault()});
   async function uploadTeacherPhoto(file){
     if(!file)return;
@@ -14560,13 +16973,37 @@
       activeStudentSection=pendingStudentSection;
       studentSectionLocked=true;
       filter.value=activeStudentSection;
+      try{
+        persistActiveStudentSection();
+        studentSectionPreferenceSaved=true;
+      }catch(error){
+        studentSectionPreferenceSaved=false;
+        $("studentNotice").textContent=error.message;
+        $("studentNotice").classList.add("error");
+      }
       renderStudents(rosterStudents);
     }
     updateSectionSelectionControls();
   };
+  function updateSF1ImportButton(file){
+    var button=$("importSF1");
+    var filename=file&&typeof file.name==="string"?file.name.trim():"";
+    if(!filename){
+      button.textContent="Import SF1";
+      button.title="";
+      button.removeAttribute("aria-label");
+      button.classList.remove("has-file");
+      return;
+    }
+    button.textContent="✓ "+filename;
+    button.title="Selected SF1 file: "+filename;
+    button.setAttribute("aria-label","Selected SF1 file: "+filename);
+    button.classList.add("has-file");
+  }
   $("addNewSection").onclick=function(){
     $("newSectionError").textContent="";
     $("newSectionForm").reset();
+    updateSF1ImportButton(null);
     $("sf1FileName").textContent="When you press Add Section, the portal uses the Grade Level and Section from the SF1 file and imports its students. Enter fallback values above only if those details are missing.";
     $("newSectionDialog").showModal();
     $("newSectionName").focus();
@@ -14630,6 +17067,14 @@
       activeStudentSection=sectionName;
       pendingStudentSection=sectionName;
       studentSectionLocked=true;
+      var sectionPreferenceError="";
+      try{
+        persistActiveStudentSection();
+        studentSectionPreferenceSaved=true;
+      }catch(error){
+        studentSectionPreferenceSaved=false;
+        sectionPreferenceError=error.message;
+      }
       if(profileWasDirty){
         var editedSections=splitHandledList($("teacherProfileSectionsHandled").value);
         if(!editedSections.some(function(section){return section.toLowerCase()===sectionName.toLowerCase()})){
@@ -14648,6 +17093,10 @@
       notice.textContent=file
         ?'Added section "'+sectionName+'" for '+grade+' and imported '+result.imported+" student"+(result.imported===1?"":"s")+" from "+file.name+"."
         :'Section "'+sectionName+'" for '+grade+" added.";
+      if(sectionPreferenceError){
+        notice.textContent+=" "+sectionPreferenceError;
+        notice.classList.add("error");
+      }
       if(file&&result.skipped.length){
         var report=document.createElement("details");
         var summary=document.createElement("summary");
@@ -14665,6 +17114,7 @@
       $("studentNotice").classList.remove("error");
       $("newSectionDialog").close();
       $("newSectionForm").reset();
+      updateSF1ImportButton(null);
     }catch(error){
       $("newSectionError").textContent=error.message;
     }finally{
@@ -14676,6 +17126,7 @@
   $("importSF1").onclick=function(){$("sf1File").click()};
   $("sf1File").onchange=function(){
     var file=this.files&&this.files[0];
+    updateSF1ImportButton(file);
     $("sf1FileName").textContent=file
       ?"Selected: "+file.name+". Press Add Section to read its section and grade, save them, and import the students."
       :"When you press Add Section, the portal uses the Grade Level and Section from the SF1 file and imports its students. Enter fallback values above only if those details are missing.";
@@ -14868,6 +17319,7 @@
     teacherProfileDetailsDirty=false;
     teacherProfileBasicDirty=false;
     teacherProfileSchoolDirty=false;
+    teacherClassProgramDirty=false;
     teacherProfileSavedIdentity={name:"",email:"",classroomNumber:""};
     teacherSubjectsDirty=false;
     teacherPasswordDirty=false;
