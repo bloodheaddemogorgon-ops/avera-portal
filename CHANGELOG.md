@@ -1,5 +1,15 @@
 # GraceDesk Changelog
 
+## v1.0.73
+
+### Highlights
+- Added separate Music and Arts and PE and Health MPS rows, with MAPEH MPS averaging both components.
+- Normalized EPP and TLE aliases so E-Class records remain available across grade-level naming differences.
+- Right-aligned and italicized MAPEH component labels for clearer hierarchy.
+- Renamed the Teacher Profile tab to School Profile and reordered its school information fields.
+
+---
+
 ## v1.0.71
 
 ### Highlights

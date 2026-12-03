@@ -1813,9 +1813,10 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Added an editable Class Program to Teacher Profile with downloadable class and teacher programs.",
-      "Added a curriculum-aware Class Schedule with lesson planning and calendar synchronization.",
-      "Added one-file backup download and restore for transferring portal data between devices.",
+      "Added separate Music and Arts and PE and Health MPS rows, with MAPEH MPS averaging both components.",
+      "Normalized EPP and TLE aliases so E-Class records remain available across grade-level naming differences.",
+      "Right-aligned and italicized MAPEH component labels for clearer hierarchy.",
+      "Renamed the Teacher Profile tab to School Profile and reordered its school information fields.",
     ],
   );
 });
@@ -1932,7 +1933,9 @@ test("E-Class uses every DO 015 s. 2026 transmutation band before saving all sub
   assert.match(portalPage, /function renderMpsSummaryRows\(subjects\)/);
   assert.match(portalPage, /renderMpsSummaryRows\(sectionSubjects\)/);
   assert.match(portalPage, /var sectionSubjects=eClassSubjectOptions\.length\s*\?\s*eClassSubjectOptions\.slice\(\)/);
-  assert.match(portalPage, /if\(!subjectName\|\|!validLearners\|\|!validItems\|\|!validAverage\)return;\s*subjectCount\+\+/);
+  assert.match(portalPage, /if\(!subjectName\|\|!validLearners\|\|!validItems\|\|!validAverage\)return;\s*var mps=averageRawScore\/totalItems\*100/);
+  assert.match(portalPage, /var mapehMps=mpsAverageMapehGroups\(/);
+  assert.match(portalPage, /mpsValues\.push\(mapehMps\)/);
   assert.match(portalPage, /"EPP":"EPP \/ TLE"/);
   assert.match(portalPage, /"TLE":"EPP \/ TLE"/);
   assert.match(portalPage, /api\("\/api\/e-class\/record"/);
@@ -1948,7 +1951,7 @@ test("E-Class uses every DO 015 s. 2026 transmutation band before saving all sub
   assert.match(portalPage, /importButton\.onclick=function\(\)\{[\s\S]*?importFile\.onchange=async function\(\)/);
   assert.match(portalPage, /importFile\.onchange=async function\(\)[\s\S]*?downloadButton\.onclick=async function\(\)/);
   assert.match(serverSource, /function parseEClassWorkbook\(buffer, selection\)/);
-  assert.match(serverSource, /selectedSubject === "epptle" && \["epptle", "epp", "tle"\]\.includes\(workbookSubject\)/);
+  assert.match(serverSource, /canonicalSelectedSubject === "EPP \/ TLE" && canonicalWorkbookSubject === "EPP \/ TLE"/);
   assert.match(serverSource, /writtenHighestScores = \[5, 6, 7, 8, 9\]/);
   assert.match(serverSource, /performanceHighestScores = \[13, 14, 15\]/);
   assert.match(serverSource, /examHighestScores = \[19, 20, 21\]/);
@@ -1996,7 +1999,7 @@ test("term grade page makes the lock state prominent", async () => {
   assert.match(portalPage, /\$\("gradeLockBadge"\)\.textContent=locked\?"LOCKED":"UNLOCKED"/);
 });
 
-test("E-Class import accepts an EPP/TLE workbook for the EPP subject", async (context) => {
+test("E-Class treats EPP and TLE as equivalent subjects", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "eclass-import-"));
   const databasePath = path.join(directory, "database.sqlite");
   const migrationWorkbookPath = path.join(directory, "migration.xlsx");
@@ -2035,7 +2038,7 @@ test("E-Class import accepts an EPP/TLE workbook for the EPP subject", async (co
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), "TERM 1");
   const workbookBuffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
   const response = await fetch(
-    `http://127.0.0.1:${server.address().port}/api/e-class/import?term=Term%201&subject=EPP`,
+    `http://127.0.0.1:${server.address().port}/api/e-class/import?term=Term%201&subject=TLE`,
     {
       method: "POST",
       headers: {
@@ -2048,9 +2051,53 @@ test("E-Class import accepts an EPP/TLE workbook for the EPP subject", async (co
 
   assert.equal(response.status, 200, await response.clone().text());
   const imported = await response.json();
-  assert.equal(imported.subject, "EPP");
+  assert.equal(imported.subject, "TLE");
   assert.equal(imported.students.length, 1);
   assert.equal(imported.students[0].name, "Jordan Learner");
+
+  const studentResponse = await fetch(`http://127.0.0.1:${server.address().port}/api/students`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+    },
+    body: JSON.stringify({
+      firstName: "Taylor",
+      lastName: "Learner",
+      gender: "Female",
+      lrn: "123456789012",
+      birthdate: "2016-01-15",
+    }),
+  });
+  assert.equal(studentResponse.status, 201);
+  const student = (await studentResponse.json()).student;
+  const eppTleSelection = {
+    term: "Term 1",
+    section: "__all__",
+    highestScores: Array(11).fill("10"),
+    students: [{
+      id: student.id,
+      scores: Array(11).fill("5"),
+      grade: "",
+    }],
+  };
+  const savedAliasRecord = await fetch(`http://127.0.0.1:${server.address().port}/api/e-class/record`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+    },
+    body: JSON.stringify({ ...eppTleSelection, subject: "TLE" }),
+  });
+  assert.equal(savedAliasRecord.status, 200, await savedAliasRecord.clone().text());
+  const equivalentAliasRecord = await fetch(
+    `http://127.0.0.1:${server.address().port}/api/e-class/record?term=Term%201&subject=EPP&section=__all__`,
+    { headers: { Cookie: cookie } },
+  );
+  assert.equal(equivalentAliasRecord.status, 200);
+  const eppTleRecord = await equivalentAliasRecord.json();
+  assert.equal(eppTleRecord.saved, true);
+  assert.deepEqual(eppTleRecord.scores[student.id], Array(11).fill("5"));
 });
 
 test("E-Class export fills the project workbook template with current app records", async (context) => {
@@ -3107,10 +3154,34 @@ test("teacher profile marks the assigned advisory grade and section as read-only
   const serverSource = await fs.readFile(path.join(__dirname, "..", "server.js"), "utf8");
 
   assert.match(portalPage, /id="teacherProfileTabs" role="tablist"/);
-  assert.match(portalPage, /id="teacherProfileBasicTab"[^>]*>BASIC INFO<\/button>\s*<button class="teacher-profile-tab" id="teacherProfileSchoolTab"[^>]*>SCHOOL INFO<\/button>\s*<button class="teacher-profile-tab" id="teacherProfileClassProgramTab"[^>]*aria-selected="true"[^>]*aria-controls="teacherProfileClassProgramPanel"[^>]*tabindex="0">CLASS PROGRAM<\/button>/);
+  assert.match(portalPage, /id="teacherProfileBasicTab"[^>]*>BASIC INFO<\/button>\s*<button class="teacher-profile-tab" id="teacherProfileSchoolTab"[^>]*>SCHOOL PROFILE<\/button>\s*<button class="teacher-profile-tab" id="teacherProfileClassProgramTab"[^>]*aria-selected="true"[^>]*aria-controls="teacherProfileClassProgramPanel"[^>]*tabindex="0">CLASS PROGRAM<\/button>/);
   assert.doesNotMatch(portalPage, /teacherProfileBackgroundTab|teacherProfileSalnTab|pdsWorkbook|pdsSheetTable/);
   assert.match(portalPage, /id="teacherProfileBasicPanel" role="tabpanel"[\s\S]*?id="teacherProfileName"/);
   assert.match(portalPage, /id="teacherProfileSchoolPanel" role="tabpanel"[\s\S]*?id="teacherProfileSchoolName"/);
+  const schoolPanelStart = portalPage.indexOf('<div class="teacher-profile-tab-panel" id="teacherProfileSchoolPanel"');
+  const classProgramPanelStart = portalPage.indexOf(
+    '<div class="teacher-profile-tab-panel" id="teacherProfileClassProgramPanel"',
+    schoolPanelStart,
+  );
+  assert.ok(schoolPanelStart >= 0 && classProgramPanelStart > schoolPanelStart);
+  const schoolPanel = portalPage.slice(schoolPanelStart, classProgramPanelStart);
+  const schoolFieldIds = [
+    "teacherProfileSchoolName",
+    "teacherProfileSchoolId",
+    "teacherProfileRegion",
+    "teacherProfileDivision",
+    "teacherProfileDistrict",
+    "teacherProfileDistrictSupervisor",
+    "teacherProfileSchoolHead",
+    "teacherProfileSchoolHeadPosition",
+    "teacherProfileSchoolYear",
+    "teacherProfileFirstDayOfSchool",
+    "teacherProfileEndOfSchoolYear",
+  ];
+  const schoolFieldPositions = schoolFieldIds.map((id) => schoolPanel.indexOf(`id="${id}"`));
+  assert.ok(schoolFieldPositions.every((position) => position >= 0));
+  assert.deepEqual(schoolFieldPositions, [...schoolFieldPositions].sort((left, right) => left - right));
+  assert.match(schoolPanel, /id="teacherProfileEndOfSchoolYear"[\s\S]*?<label>School Logo<\/label>[\s\S]*?id="chooseSchoolLogo"[\s\S]*?id="removeSchoolLogo"/);
   assert.match(portalPage, /<div class="teacher-profile-tab-panel" id="teacherProfileClassProgramPanel" role="tabpanel" aria-labelledby="teacherProfileClassProgramTab" tabindex="0">/);
   assert.match(portalPage, /<div class="class-program-toolbar-actions" role="group" aria-label="Class Program actions">/);
   assert.match(portalPage, /<table class="class-program-table" aria-label="Class program">[\s\S]*<tbody>[\s\S]*<\/tbody>[\s\S]*<\/table>/);

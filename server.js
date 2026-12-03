@@ -1229,6 +1229,15 @@ function eClassSubjectsForGrade(grade, strand = "") {
   return gradeSummarySubjectsForGrade(grade, strand)
     .map(([key, label]) => key === "mapeh" ? "MAPEH" : label);
 }
+
+function canonicalEClassSubject(subject) {
+  const value = String(subject || "").trim();
+  const normalized = value.toLocaleLowerCase().replace(/[^a-z0-9]/g, "");
+  return ["epp", "tle", "epptle", "edukasyongpantahananatpangkabuhayan"].includes(normalized)
+    ? "EPP / TLE"
+    : value;
+}
+
 // DepEd Order No. 015, s. 2026, Annex D, Table 4 (Adjusted Transmutation Table).
 const ECLASS_TRANSMUTATION_TABLE = [
   [99.50, 100.00, 100], [98.32, 99.49, 99], [97.14, 98.31, 98], [95.96, 97.13, 97],
@@ -3792,6 +3801,7 @@ function parseEClassWorkbook(buffer, selection) {
   }
   const normalize = (value) => String(value || "").toLocaleLowerCase().replace(/[^a-z0-9]/g, "");
   const selectedSubject = normalize(selection.subject);
+  const canonicalSelectedSubject = canonicalEClassSubject(selection.subject);
   const selectedGroup = normalize(selection.mapehGroup);
   let otherTerm = "";
   for (const sheetName of workbook.SheetNames) {
@@ -3808,12 +3818,12 @@ function parseEClassWorkbook(buffer, selection) {
       continue;
     }
     const workbookSubject = normalize(subjectText);
+    const canonicalWorkbookSubject = canonicalEClassSubject(subjectText);
     const subjectMatches = !workbookSubject || (
       selectedSubject === "mapeh"
         ? workbookSubject.includes(selectedGroup)
-        : workbookSubject === selectedSubject
-          || (selectedSubject === "epptle" && ["epptle", "epp", "tle"].includes(workbookSubject))
-          || (selectedSubject === "epp" && workbookSubject === "epptle")
+        : canonicalSelectedSubject === "EPP / TLE" && canonicalWorkbookSubject === "EPP / TLE"
+          || workbookSubject === selectedSubject
           || (selectedSubject.includes("aralingpanlipunan") && workbookSubject.includes("aralingpanlipunan"))
           || (selectedSubject.includes("gmr") && workbookSubject.includes("goodmanners"))
     );
@@ -6673,15 +6683,17 @@ function createServer(options = {}) {
     }
     const grade = getTeacherClassGrade(workbook, session);
     const strand = getTeacherClassStrand(workbook, session);
-    if (!eClassSubjectsForGrade(grade, strand).includes(subject)) {
+    const canonicalSubject = canonicalEClassSubject(subject);
+    const isAvailableSubject = eClassSubjectsForGrade(grade, strand)
+      .some((availableSubject) => canonicalEClassSubject(availableSubject) === canonicalSubject);
+    if (!isAvailableSubject) {
       throw new HttpError(400, "Choose a subject available for this grade level.");
     }
     const gradeSubjectDefinitions = gradeSubjectsForGrade(grade, strand);
-    const normalizeSubjectLabel = (label) => String(label).toLocaleLowerCase().replace(/[^a-z0-9]/g, "");
     const gradeSubject = subject === "MAPEH"
       ? mapehGroup === "Music and Arts" ? "musicAndArts" : "physicalEducationAndHealth"
       : gradeSubjectDefinitions.find(([, label]) =>
-        normalizeSubjectLabel(label.replace(/\s*\(average\)$/i, "")) === normalizeSubjectLabel(subject))?.[0];
+        canonicalEClassSubject(label.replace(/\s*\(average\)$/i, "")) === canonicalSubject)?.[0];
     if (!gradeSubject || !gradeSubjectDefinitions.some(([key]) => key === gradeSubject)) {
       throw new HttpError(400, "Choose a subject available for this grade level.");
     }
@@ -6711,7 +6723,8 @@ function createServer(options = {}) {
     return cellText(row.getCell(columns.classId).value) === session.classId
       && cellText(row.getCell(columns.teacherUserId).value) === session.userId
       && cellText(row.getCell(columns.term).value) === selection.term
-      && cellText(row.getCell(columns.subject).value) === selection.subject
+      && canonicalEClassSubject(cellText(row.getCell(columns.subject).value))
+        === canonicalEClassSubject(selection.subject)
       && cellText(row.getCell(columns.mapehGroup).value) === selection.mapehGroup
       && cellText(row.getCell(columns.section).value) === selection.section;
   }

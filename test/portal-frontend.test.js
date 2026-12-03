@@ -603,3 +603,103 @@ test("teacher calendar switches between school-year and weekly class schedule vi
   assert.match(styles, /\.teacher-schedule-break\{/);
   assert.match(styles, /\.teacher-schedule-now-marker/);
 });
+
+test("MAPEH MPS includes component subjects and combines saved group scores", async () => {
+  const [script, html] = await Promise.all([
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
+  ]);
+  const optionHelper = script.match(/function mpsSubjectOptions\(subjects\)\{[\s\S]*?\n  \}/);
+  const subjectValueHelper = script.match(/function mpsEclassSubjectValue\(subject\)\{[\s\S]*?\n  \}/);
+  const recordSubjectHelper = script.match(/function mpsEclassRecordSubject\(subject,availableSubjects\)\{[\s\S]*?\n  \}/);
+  const recordSelectionHelper = script.match(/function mpsEclassRecordSelection\(subject,availableSubjects\)\{[\s\S]*?\n  \}/);
+  const summaryLabelHelper = script.match(/function mpsSummarySubjectLabel\(subject\)\{[\s\S]*?\n  \}/);
+  const summaryRowsHelper = script.match(/function mpsSummarySubjectRows\(subjects\)\{[\s\S]*?\n  \}/);
+  const totalsHelper = script.match(/function mpsMapehGroupTotals\(records,scoreIndex\)\{[\s\S]*?\n  \}/);
+  const scoreHelper = script.match(/function mpsMapehCombinedScore\(records,learnerId,scoreIndex,groupTotals\)\{[\s\S]*?\n  \}/);
+  const averageHelper = script.match(/function mpsAverageMapehGroups\(musicMps,peHealthMps\)\{[\s\S]*?\n  \}/);
+  const summaryUpdate = script.match(/function updateMpsSummary\(\)\{[\s\S]*?\n  \}/);
+  assert.ok(optionHelper, "MAPEH MPS subject options are generated");
+  assert.ok(subjectValueHelper, "MPS subjects map to E-Class names");
+  assert.ok(recordSubjectHelper, "display subject labels map to configured E-Class values");
+  assert.ok(recordSelectionHelper, "MAPEH component subjects map to E-Class groups");
+  assert.ok(summaryLabelHelper, "MPS summary subject labels are available");
+  assert.ok(summaryRowsHelper, "MAPEH summary includes component rows");
+  assert.ok(totalsHelper, "combined MAPEH item totals are validated");
+  assert.ok(scoreHelper, "combined MAPEH learner scores are calculated");
+  assert.ok(averageHelper, "MAPEH MPS averages both component MPS values");
+  assert.ok(summaryUpdate, "MPS summary averages are calculated");
+
+  const helpers = vm.runInNewContext(
+    `(function(){${optionHelper[0]};${subjectValueHelper[0]};${recordSubjectHelper[0]};${recordSelectionHelper[0]};${summaryLabelHelper[0]};${summaryRowsHelper[0]};${totalsHelper[0]};${scoreHelper[0]};${averageHelper[0]};return {mpsSubjectOptions,mpsEclassRecordSubject,mpsEclassRecordSelection,mpsSummarySubjectRows,mpsMapehGroupTotals,mpsMapehCombinedScore,mpsAverageMapehGroups};})()`,
+  );
+  assert.deepEqual(
+    Array.from(helpers.mpsSubjectOptions([
+      "English", "MAPEH", "GMRC", "Music and Arts", "PE and Health",
+    ])),
+    ["English", "MAPEH", "Music and Arts", "PE and Health", "GMRC"],
+  );
+  assert.deepEqual(
+    Array.from(helpers.mpsSubjectOptions(["MAPEH", "Music and Arts", "PE and Health"])),
+    ["MAPEH", "Music and Arts", "PE and Health"],
+  );
+  assert.deepEqual(Array.from(helpers.mpsSubjectOptions(["English"])), ["English"]);
+  assert.equal(helpers.mpsEclassRecordSubject("EPP", ["EPP"]), "EPP / TLE");
+  assert.equal(helpers.mpsEclassRecordSubject("TLE", ["EPP", "TLE"]), "EPP / TLE");
+  assert.equal(helpers.mpsEclassRecordSubject("EPP / TLE", ["EPP"]), "EPP / TLE");
+  assert.equal(helpers.mpsEclassRecordSubject("EPP / TLE", ["TLE"]), "EPP / TLE");
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(helpers.mpsSummarySubjectRows([
+      "English", "MAPEH", "Music and Arts", "PE and Health", "GMRC",
+    ]))),
+    [
+      { subject: "English", label: "English", mapehGroup: "" },
+      { subject: "MAPEH", label: "MAPEH", mapehGroup: "" },
+      { subject: "MAPEH", label: "Music and Arts", mapehGroup: "Music and Arts" },
+      { subject: "MAPEH", label: "PE and Health", mapehGroup: "PE and Health" },
+      { subject: "GMRC", label: "GMRC", mapehGroup: "" },
+    ],
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(helpers.mpsSummarySubjectRows(["English", "Music and Arts"]))),
+    [{ subject: "English", label: "English", mapehGroup: "" }],
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(helpers.mpsEclassRecordSelection("MAPEH", ["MAPEH"]))),
+    { subject: "MAPEH", mapehGroup: "" },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(helpers.mpsEclassRecordSelection("Music and Arts", ["MAPEH"]))),
+    { subject: "MAPEH", mapehGroup: "Music and Arts" },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(helpers.mpsEclassRecordSelection("PE and Health", ["MAPEH"]))),
+    { subject: "MAPEH", mapehGroup: "PE and Health" },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(helpers.mpsEclassRecordSelection("EPP", ["EPP"]))),
+    { subject: "EPP / TLE", mapehGroup: "" },
+  );
+
+  const makeScores = (score) => Array.from({ length: 11 }, (_, index) => index === 10 ? score : 0);
+  const records = [
+    { saved: true, highestScores: makeScores(20), scores: { learner: makeScores("10") } },
+    { saved: true, highestScores: makeScores(10), scores: { learner: makeScores("2") } },
+  ];
+  const totals = Array.from(helpers.mpsMapehGroupTotals(records, 10));
+  assert.deepEqual(totals, [20, 10]);
+  assert.equal(helpers.mpsMapehCombinedScore(records, "learner", 10, totals), 12);
+  assert.equal(helpers.mpsMapehCombinedScore(records, "missing", 10, totals), null);
+  assert.equal(helpers.mpsMapehGroupTotals([records[0]], 10), null);
+  assert.equal(helpers.mpsAverageMapehGroups(80, 60), 70);
+  assert.ok(Number.isNaN(helpers.mpsAverageMapehGroups(80, NaN)));
+  assert.match(script, /getRecord\("MAPEH",group\)/);
+  assert.match(script, /if\(subject==="MAPEH"&&!mapehGroup\)/);
+  assert.match(script, /getRecord\(subject,mapehGroup\)/);
+  assert.match(script, /recordSubject:mpsEclassRecordSubject\(subject,available\)/);
+  assert.match(script, /subject:subject\.recordSubject/);
+  assert.match(summaryUpdate[0], /mpsAverageMapehGroups\(/);
+  assert.match(summaryUpdate[0], /mapehGroupMps\["Music and Arts"\]/);
+  assert.match(summaryUpdate[0], /mapehGroupMps\["PE and Health"\]/);
+  assert.match(html, /MAPEH MPS = the average of Music and Arts MPS and PE and Health MPS/);
+});

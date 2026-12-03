@@ -1081,7 +1081,7 @@
                 <div><span>General Average MPS</span><strong id="mpsSummaryGeneralAverage"></strong></div>
                 <div><span>Overall Descriptive Equivalent</span><strong id="mpsSummaryOverallDescriptor"></strong></div>
               </section>
-              <p class="mps-summary-formula">MPS = (Average Raw Score of the Class ÷ Total Test Items) × 100</p>
+              <p class="mps-summary-formula">Subject MPS = (Average Raw Score of the Class ÷ Total Test Items) × 100. MAPEH MPS = the average of Music and Arts MPS and PE and Health MPS.</p>
             </article>
           </section>
           <section id="assessmentDifficultyIndexPage" aria-labelledby="assessmentDifficultyIndexTitle" hidden>
@@ -1547,7 +1547,7 @@
             <form class="data-card teacher-profile-form" id="teacherProfileForm" novalidate>
               <div class="teacher-profile-tabs" id="teacherProfileTabs" role="tablist" aria-label="Teacher profile information">
                 <button class="teacher-profile-tab" id="teacherProfileBasicTab" type="button" role="tab" aria-selected="false" aria-controls="teacherProfileBasicPanel" tabindex="-1">BASIC INFO</button>
-                <button class="teacher-profile-tab" id="teacherProfileSchoolTab" type="button" role="tab" aria-selected="false" aria-controls="teacherProfileSchoolPanel" tabindex="-1">SCHOOL INFO</button>
+                <button class="teacher-profile-tab" id="teacherProfileSchoolTab" type="button" role="tab" aria-selected="false" aria-controls="teacherProfileSchoolPanel" tabindex="-1">SCHOOL PROFILE</button>
                 <button class="teacher-profile-tab" id="teacherProfileClassProgramTab" type="button" role="tab" aria-selected="true" aria-controls="teacherProfileClassProgramPanel" tabindex="0">CLASS PROGRAM</button>
               </div>
               <div class="teacher-profile-tab-panel" id="teacherProfileBasicPanel" role="tabpanel" aria-labelledby="teacherProfileBasicTab" tabindex="0" hidden>
@@ -1574,17 +1574,17 @@
               </div>
               <div class="teacher-profile-tab-panel" id="teacherProfileSchoolPanel" role="tabpanel" aria-labelledby="teacherProfileSchoolTab" tabindex="0" hidden>
                 <div class="form-grid">
-                  <div class="form-field"><label for="teacherProfileSchoolYear">School Year</label><input id="teacherProfileSchoolYear" name="schoolYear" maxlength="50" placeholder="2026-2027" autocomplete="off"></div>
-                  <div class="form-field"><label for="teacherProfileFirstDayOfSchool">First day of school</label><input id="teacherProfileFirstDayOfSchool" name="firstDayOfSchool" type="date"></div>
-                  <div class="form-field"><label for="teacherProfileEndOfSchoolYear">End of school year</label><input id="teacherProfileEndOfSchoolYear" name="endOfSchoolYear" type="date"></div>
                   <div class="form-field"><label for="teacherProfileSchoolName">Name of School</label><input id="teacherProfileSchoolName" name="schoolName" maxlength="200" autocomplete="organization"></div>
                   <div class="form-field"><label for="teacherProfileSchoolId">School ID</label><input id="teacherProfileSchoolId" name="schoolId" maxlength="20" inputmode="numeric" autocomplete="off"></div>
                   <div class="form-field"><label for="teacherProfileRegion">Region</label><input id="teacherProfileRegion" name="region" maxlength="100" autocomplete="address-level1"></div>
                   <div class="form-field"><label for="teacherProfileDivision">Division</label><input id="teacherProfileDivision" name="division" maxlength="100" autocomplete="off"></div>
                   <div class="form-field"><label for="teacherProfileDistrict">District</label><input id="teacherProfileDistrict" name="district" maxlength="100" autocomplete="off"></div>
+                  <div class="form-field"><label for="teacherProfileDistrictSupervisor">District Supervisor</label><input id="teacherProfileDistrictSupervisor" name="districtSupervisor" maxlength="120" autocomplete="name"></div>
                   <div class="form-field"><label for="teacherProfileSchoolHead">School Head</label><input id="teacherProfileSchoolHead" name="schoolHead" maxlength="120" autocomplete="name"></div>
                   <div class="form-field"><label for="teacherProfileSchoolHeadPosition">School Head Position</label><input id="teacherProfileSchoolHeadPosition" name="schoolHeadPosition" maxlength="120" autocomplete="organization-title"></div>
-                  <div class="form-field"><label for="teacherProfileDistrictSupervisor">District Supervisor</label><input id="teacherProfileDistrictSupervisor" name="districtSupervisor" maxlength="120" autocomplete="name"></div>
+                  <div class="form-field"><label for="teacherProfileSchoolYear">School Year</label><input id="teacherProfileSchoolYear" name="schoolYear" maxlength="50" placeholder="2026-2027" autocomplete="off"></div>
+                  <div class="form-field"><label for="teacherProfileFirstDayOfSchool">First day of school</label><input id="teacherProfileFirstDayOfSchool" name="firstDayOfSchool" type="date"></div>
+                  <div class="form-field"><label for="teacherProfileEndOfSchoolYear">End of school year</label><input id="teacherProfileEndOfSchoolYear" name="endOfSchoolYear" type="date"></div>
                   <div class="form-field"><label>School Logo</label><div class="school-logo-field">
                     <div class="school-logo-preview" id="teacherSchoolLogoPreview"><span id="teacherSchoolLogoPlaceholder">No logo</span><img id="teacherSchoolLogo" alt="School logo" hidden></div>
                     <div class="teacher-profile-actions">
@@ -1852,11 +1852,12 @@
                   <p>Developer changes included in this version of GraceDesk.</p>
                 </div>
                 <div class="settings-card-body">
-                  <p class="developer-update-meta">Version 1.0.71</p>
+                  <p class="developer-update-meta">Version 1.0.73</p>
                   <ul class="developer-update-list">
-                    <li>Added an editable Class Program to Teacher Profile with downloadable class and teacher programs.</li>
-                    <li>Added a curriculum-aware Class Schedule with lesson planning and calendar synchronization.</li>
-                    <li>Added one-file backup download and restore for transferring portal data between devices.</li>
+                    <li>Added separate Music and Arts and PE and Health MPS rows, with MAPEH MPS averaging both components.</li>
+                    <li>Normalized EPP and TLE aliases so E-Class records remain available across grade-level naming differences.</li>
+                    <li>Right-aligned and italicized MAPEH component labels for clearer hierarchy.</li>
+                    <li>Renamed the Teacher Profile tab to School Profile and reordered its school information fields.</li>
                   </ul>
                 </div>
               </section>

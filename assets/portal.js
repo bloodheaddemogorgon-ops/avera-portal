@@ -5639,7 +5639,11 @@
         var key=canonical.toLowerCase();
         if(!canonical||seenSubjects[key])return;
         seenSubjects[key]=true;
-        uniqueSubjects.push({key:canonical,label:mpsSummarySubjectLabel(canonical)});
+        uniqueSubjects.push({
+          key:canonical,
+          recordSubject:mpsEclassRecordSubject(subject,available),
+          label:mpsSummarySubjectLabel(canonical),
+        });
       });
       if(!uniqueSubjects.length){
         dashboardData.mpsYear={terms:["Term 1","Term 2","Term 3"],subjects:[],assessmentType:selectedType};
@@ -5675,7 +5679,7 @@
           groups.forEach(function(mapehGroup){
             selections.push({
               term:term,
-              subject:subject.key,
+              subject:subject.recordSubject,
               mapehGroup:mapehGroup,
               section:reportSection
             });
@@ -5723,7 +5727,7 @@
         var totalItems=0;
         if(subject.key==="MAPEH"){
           var groupRecords=["Music and Arts","PE and Health"].map(function(group){
-            return recordsByKey.get(recordKey(term,subject.key,group));
+            return recordsByKey.get(recordKey(term,subject.recordSubject,group));
           });
           if(groupRecords.some(function(record){return !record.saved}))return{mps:null};
           var groupItemTotals=groupRecords.map(function(record){
@@ -5732,22 +5736,32 @@
           if(groupItemTotals.some(function(total){return !Number.isInteger(total)||total<=0})){
             return{mps:null};
           }
-          totalItems=groupItemTotals.reduce(function(total,value){return total+value},0);
           var groupScores=groupRecords.map(function(record){
             return record.scores&&typeof record.scores==="object"?record.scores:{};
           });
+          var groupScoreTotals=[0,0];
+          var groupLearnerCounts=[0,0];
           students.forEach(function(student){
             var scores=groupScores.map(function(records){return records[student.id]});
             var rawScores=scores.map(function(values,index){
               return validScore(Array.isArray(values)?values[scoreIndex]:"",groupItemTotals[index]);
             });
-            if(rawScores.every(Number.isFinite)){
-              scoreTotal+=rawScores.reduce(function(total,value){return total+value},0);
-              learnerCount++;
-            }
+            rawScores.forEach(function(score,index){
+              if(Number.isFinite(score)){
+                groupScoreTotals[index]+=score;
+                groupLearnerCounts[index]++;
+              }
+            });
+            if(rawScores.every(Number.isFinite))learnerCount++;
           });
+          var groupMps=groupScoreTotals.map(function(scoreTotal,index){
+            return groupLearnerCounts[index]
+              ?scoreTotal/groupLearnerCounts[index]/groupItemTotals[index]*100:NaN;
+          });
+          var combinedMps=mpsAverageMapehGroups(groupMps[0],groupMps[1]);
+          return{mps:Number.isFinite(combinedMps)?combinedMps:null,learnerCount:learnerCount};
         }else{
-          var record=recordsByKey.get(recordKey(term,subject.key));
+          var record=recordsByKey.get(recordKey(term,subject.recordSubject));
           if(!record.saved)return{mps:null};
           totalItems=record.highestScores&&Number(record.highestScores[scoreIndex]);
           if(!Number.isInteger(totalItems)||totalItems<=0)return{mps:null};
@@ -6226,6 +6240,7 @@
     var subjects=eClassSubjectOptions.length
       ?eClassSubjectOptions
       :(handledSubjects.length?handledSubjects:availableSubjects);
+    subjects=mpsSubjectOptions(subjects);
     var select=$("mpsSubject");
     var previous=preferredSubject||select.value;
     select.replaceChildren();
@@ -6240,6 +6255,22 @@
     });
     select.value=matching?matching.value:select.options[0].value;
     select.disabled=false;
+  }
+
+  function mpsSubjectOptions(subjects){
+    var options=subjects.slice();
+    var mapehIndex=options.findIndex(function(subject){
+      return String(subject).toLowerCase()==="mapeh";
+    });
+    if(mapehIndex<0)return options;
+    options=options.filter(function(subject){
+      return !["music and arts","pe and health"].includes(String(subject).toLowerCase());
+    });
+    mapehIndex=options.findIndex(function(subject){
+      return String(subject).toLowerCase()==="mapeh";
+    });
+    options.splice(mapehIndex+1,0,"Music and Arts","PE and Health");
+    return options;
   }
 
   function populateItemAnalysisSubjectOptions(section,preferredSubject){
@@ -6380,6 +6411,58 @@
     return aliases[subject]||subject;
   }
 
+  function mpsEclassRecordSubject(subject,availableSubjects){
+    var canonical=mpsEclassSubjectValue(subject);
+    if(canonical==="EPP / TLE")return canonical;
+    var subjects=Array.isArray(availableSubjects)?availableSubjects:[];
+    var selected=String(subject).toLowerCase();
+    var exactSubject=subjects.find(function(candidate){
+      return String(candidate).toLowerCase()===selected;
+    });
+    if(exactSubject)return exactSubject;
+    var canonicalValue=canonical.toLowerCase();
+    var configuredSubject=subjects.find(function(candidate){
+      return mpsEclassSubjectValue(candidate).toLowerCase()===canonicalValue;
+    });
+    return configuredSubject||subject;
+  }
+
+  function mpsEclassRecordSelection(subject,availableSubjects){
+    var isMapehGroup=subject==="Music and Arts"||subject==="PE and Health";
+    return {
+      subject:isMapehGroup?"MAPEH":mpsEclassRecordSubject(subject,availableSubjects),
+      mapehGroup:isMapehGroup?subject:"",
+    };
+  }
+
+  function mpsMapehGroupTotals(records,scoreIndex){
+    if(!Array.isArray(records)||records.length!==2
+      ||records.some(function(record){return !record.saved}))return null;
+    var totals=records.map(function(record){
+      return record.highestScores&&Number(record.highestScores[scoreIndex]);
+    });
+    return totals.every(function(total){return Number.isInteger(total)&&total>0;})
+      ?totals:null;
+  }
+
+  function mpsMapehCombinedScore(records,learnerId,scoreIndex,groupTotals){
+    var scores=records.map(function(record,index){
+      var learnerScores=record.scores&&record.scores[learnerId];
+      var value=Array.isArray(learnerScores)?learnerScores[scoreIndex]:"";
+      var score=typeof value==="string"&&value.trim()!==""?Number(value):NaN;
+      return Number.isFinite(score)&&score>=0&&score<=groupTotals[index]?score:NaN;
+    });
+    return scores.every(Number.isFinite)
+      ?scores.reduce(function(total,score){return total+score},0):null;
+  }
+
+  function mpsAverageMapehGroups(musicMps,peHealthMps){
+    if(![musicMps,peHealthMps].every(function(score){
+      return Number.isFinite(score)&&score>=0&&score<=100;
+    }))return NaN;
+    return (musicMps+peHealthMps)/2;
+  }
+
   function mpsSummarySubjectLabel(subject){
     var labels={
       "Araling Panlipunan (AP)":"Araling Panlipunan",
@@ -6389,24 +6472,39 @@
     return labels[mpsEclassSubjectValue(subject)]||mpsEclassSubjectValue(subject);
   }
 
-  function renderMpsSummaryRows(subjects){
-    var body=$("assessmentMpsSummaryPage").querySelector(".mps-summary-table tbody");
-    body.replaceChildren();
+  function mpsSummarySubjectRows(subjects){
+    var rows=[];
     var seen=Object.create(null);
     subjects.forEach(function(subject){
       var canonical=mpsEclassSubjectValue(subject);
       var key=canonical.toLowerCase();
-      if(!canonical||seen[key])return;
+      if(!canonical||seen[key]||["music and arts","pe and health"].includes(key))return;
       seen[key]=true;
-      var label=mpsSummarySubjectLabel(canonical);
+      rows.push({subject:canonical,label:mpsSummarySubjectLabel(canonical),mapehGroup:""});
+      if(canonical==="MAPEH"){
+        ["Music and Arts","PE and Health"].forEach(function(group){
+          seen[group.toLowerCase()]=true;
+          rows.push({subject:"MAPEH",label:group,mapehGroup:group});
+        });
+      }
+    });
+    return rows;
+  }
+
+  function renderMpsSummaryRows(subjects){
+    var body=$("assessmentMpsSummaryPage").querySelector(".mps-summary-table tbody");
+    body.replaceChildren();
+    mpsSummarySubjectRows(subjects).forEach(function(subjectRow){
       var row=document.createElement("tr");
-      row.dataset.eclassSubject=canonical;
-      row.innerHTML="<td>"+label+"</td>"
-        +"<td><input class=\"mps-summary-learners\" type=\"number\" readonly aria-label=\"Number of learners with "+label+" scores\"></td>"
-        +"<td><input class=\"mps-summary-items\" type=\"number\" readonly aria-label=\""+label+" test item count\"></td>"
-        +"<td><input class=\"mps-summary-average\" type=\"number\" readonly aria-label=\""+label+" average raw score\"></td>"
+      row.dataset.eclassSubject=subjectRow.subject;
+      if(subjectRow.mapehGroup)row.dataset.mapehGroup=subjectRow.mapehGroup;
+      row.innerHTML="<td>"+subjectRow.label+"</td>"
+        +"<td><input class=\"mps-summary-learners\" type=\"number\" readonly aria-label=\"Number of learners with "+subjectRow.label+" scores\"></td>"
+        +"<td><input class=\"mps-summary-items\" type=\"number\" readonly aria-label=\""+subjectRow.label+" test item count\"></td>"
+        +"<td><input class=\"mps-summary-average\" type=\"number\" readonly aria-label=\""+subjectRow.label+" average raw score\"></td>"
         +"<td><output class=\"mps-summary-mps\" aria-live=\"polite\"></output></td>"
         +"<td><output class=\"mps-summary-descriptor\" aria-live=\"polite\"></output></td>";
+      if(subjectRow.mapehGroup)row.querySelector("td").className="mps-summary-subject-child";
       body.appendChild(row);
     });
   }
@@ -6466,16 +6564,18 @@
     }
     var results=await Promise.all(rows.map(async function(row){
       var selectedSubject=row.dataset.eclassSubject;
-      var subject=sectionSubjects.find(function(candidate){
+      var mapehGroup=row.dataset.mapehGroup||"";
+      var configuredSubject=sectionSubjects.find(function(candidate){
         return mpsEclassSubjectValue(candidate).toLowerCase()===selectedSubject.toLowerCase();
       });
-      if(!subject)return{row:row,missingSubject:true};
+      if(!configuredSubject)return{row:row,missingSubject:true};
+      var subject=mpsEclassRecordSubject(configuredSubject,sectionSubjects);
       matchedSubjects++;
       try{
         var scoreTotal=0;
         var learnerCount=0;
         var totalItems=0;
-        if(subject==="MAPEH"){
+        if(subject==="MAPEH"&&!mapehGroup){
           var mapehRecords=await Promise.all(["Music and Arts","PE and Health"].map(function(group){
             return getRecord(subject,group);
           }));
@@ -6501,7 +6601,7 @@
             }
           });
         }else{
-          var record=await getRecord(subject);
+          var record=await getRecord(subject,mapehGroup);
           if(!record.saved)return{row:row,recordFound:false};
           totalItems=record.highestScores&&Number(record.highestScores[scoreIndex]);
           var scores=record.scores&&typeof record.scores==="object"?record.scores:{};
@@ -6532,7 +6632,8 @@
     var recordsFound=0;
     results.forEach(function(result){
       if(result.error){
-        failures.push(result.row.dataset.eclassSubject+": "+result.error);
+        var failedSubject=result.row.dataset.mapehGroup||result.row.dataset.eclassSubject;
+        failures.push(failedSubject+": "+result.error);
         return;
       }
       if(result.missingSubject||!result.recordFound)return;
@@ -6559,6 +6660,8 @@
   function updateMpsSummary(){
     var subjectCount=0;
     var mpsValues=[];
+    var mapehParentRow=null;
+    var mapehGroupMps=Object.create(null);
     $("assessmentMpsSummaryPage").querySelectorAll(".mps-summary-table tbody tr").forEach(function(row){
       var learners=row.querySelector(".mps-summary-learners");
       var items=row.querySelector(".mps-summary-items");
@@ -6566,6 +6669,7 @@
       var mpsOutput=row.querySelector(".mps-summary-mps");
       var descriptorOutput=row.querySelector(".mps-summary-descriptor");
       var subjectName=row.dataset.eclassSubject;
+      if(subjectName==="MAPEH"&&!row.dataset.mapehGroup)mapehParentRow=row;
       var learnerCount=learners.value===""?NaN:Number(learners.value);
       var totalItems=items.value===""?NaN:Number(items.value);
       var averageRawScore=average.value===""?NaN:Number(average.value);
@@ -6576,13 +6680,31 @@
       mpsOutput.textContent="";
       descriptorOutput.textContent="";
       if(!subjectName||!validLearners||!validItems||!validAverage)return;
-      subjectCount++;
       var mps=averageRawScore/totalItems*100;
-      mpsValues.push(mps);
+      if(row.dataset.mapehGroup){
+        mapehGroupMps[row.dataset.mapehGroup]=mps;
+      }else if(subjectName!=="MAPEH"){
+        subjectCount++;
+        mpsValues.push(mps);
+      }
       var displayedMps=Number(mps.toFixed(2));
-      mpsOutput.textContent=displayedMps.toFixed(2)+"%";
-      descriptorOutput.textContent=mpsDescriptor(Math.floor(displayedMps));
+      if(subjectName!=="MAPEH"||row.dataset.mapehGroup){
+        mpsOutput.textContent=displayedMps.toFixed(2)+"%";
+        descriptorOutput.textContent=mpsDescriptor(Math.floor(displayedMps));
+      }
     });
+    var mapehMps=mpsAverageMapehGroups(
+      mapehGroupMps["Music and Arts"],
+      mapehGroupMps["PE and Health"],
+    );
+    if(mapehParentRow&&Number.isFinite(mapehMps)){
+      var displayedMapehMps=Number(mapehMps.toFixed(2));
+      mapehParentRow.querySelector(".mps-summary-mps").textContent=displayedMapehMps.toFixed(2)+"%";
+      mapehParentRow.querySelector(".mps-summary-descriptor").textContent=
+        mpsDescriptor(Math.floor(displayedMapehMps));
+      subjectCount++;
+      mpsValues.push(mapehMps);
+    }
     $("mpsSummarySubjectCount").textContent=String(subjectCount);
     var generalAverage=mpsValues.length
       ?mpsValues.reduce(function(total,value){return total+value},0)/mpsValues.length:NaN;
@@ -6639,7 +6761,6 @@
       return;
     }
     var subject=$("mpsSubject").value;
-    var eclassSubject=mpsEclassSubjectValue(subject);
     var assessmentType=$("mpsTestType").value;
     var term=$("mpsTerm").value;
     if(!subject||!assessmentType||!term)return;
@@ -6647,19 +6768,39 @@
     $("mpsNotice").classList.remove("error");
     $("mpsNotice").textContent="Loading "+assessmentType+" scores from E-Class...";
     try{
-      var query="?term="+encodeURIComponent(term)
-        +"&subject="+encodeURIComponent(eclassSubject)
-        +"&mapehGroup="+encodeURIComponent($("eClassMapehGroup").value)
-        +"&section="+encodeURIComponent($("mpsSection").value||activeStudentSection);
-      var record=await api("/api/e-class/record"+query);
+      async function getRecord(recordSubject,mapehGroup){
+        var query="?term="+encodeURIComponent(term)
+          +"&subject="+encodeURIComponent(recordSubject)
+          +"&mapehGroup="+encodeURIComponent(mapehGroup||"")
+          +"&section="+encodeURIComponent($("mpsSection").value||activeStudentSection);
+        return api("/api/e-class/record"+query);
+      }
+      var recordSubjects=eClassSubjectOptions.length
+        ?eClassSubjectOptions
+        :(handledSubjects.length?handledSubjects:availableSubjects);
+      var recordSelection=mpsEclassRecordSelection(subject,recordSubjects);
+      var mapehRecords=subject==="MAPEH"
+        ?await Promise.all(["Music and Arts","PE and Health"].map(function(group){
+          return getRecord("MAPEH",group);
+        }))
+        :null;
+      var record=mapehRecords?null:await getRecord(recordSelection.subject,recordSelection.mapehGroup);
       if(requestId!==mpsRecordRequestId)return;
       var scoreIndex={ST1:8,ST2:9,TE:10}[assessmentType];
-      var total=record.saved&&Array.isArray(record.highestScores)
-        ?Number(record.highestScores[scoreIndex]):NaN;
-      var scores=record.saved&&record.scores&&typeof record.scores==="object"?record.scores:{};
+      var saved=mapehRecords
+        ?mapehRecords.every(function(groupRecord){return groupRecord.saved;}):record.saved;
+      var groupTotals=mapehRecords?mpsMapehGroupTotals(mapehRecords,scoreIndex):null;
+      var total=mapehRecords
+        ?groupTotals?groupTotals.reduce(function(sum,value){return sum+value},0):NaN
+        :saved&&Array.isArray(record.highestScores)?Number(record.highestScores[scoreIndex]):NaN;
+      var scores=record&&saved&&record.scores&&typeof record.scores==="object"?record.scores:{};
+      var updatedRecord=mapehRecords
+        ?mapehRecords.filter(function(groupRecord){return groupRecord.updated;})
+          .sort(function(left,right){return Date.parse(right.updated)-Date.parse(left.updated);})[0]
+        :record;
       var updatedDate="";
-      if(record.saved&&record.updated){
-        var updated=new Date(record.updated);
+      if(updatedRecord&&updatedRecord.updated){
+        var updated=new Date(updatedRecord.updated);
         if(!Number.isNaN(updated.getTime())){
           updatedDate=updated.getFullYear()+"-"+String(updated.getMonth()+1).padStart(2,"0")
             +"-"+String(updated.getDate()).padStart(2,"0");
@@ -6667,17 +6808,25 @@
       }
       $("mpsExaminationDate").value=updatedDate;
       mpsLearners.forEach(function(learner){
-        var rowScores=scores[learner.id];
-        learner.score=Array.isArray(rowScores)&&typeof rowScores[scoreIndex]==="string"
-          ?rowScores[scoreIndex]:"";
+        if(mapehRecords){
+          var combinedScore=groupTotals
+            ?mpsMapehCombinedScore(mapehRecords,learner.id,scoreIndex,groupTotals):null;
+          learner.score=combinedScore===null?"":String(combinedScore);
+        }else{
+          var rowScores=scores[learner.id];
+          learner.score=Array.isArray(rowScores)&&typeof rowScores[scoreIndex]==="string"
+            ?rowScores[scoreIndex]:"";
+        }
       });
       $("mpsTotalItems").value=Number.isFinite(total)&&total>0?String(total):"";
       renderMpsLearnerRows();
       updateMpsReport();
       if(!$("assessmentItemAnalysisPage").hidden)renderItemAnalysisReport();
       $("mpsNotice").hidden=false;
-      $("mpsNotice").textContent=record.saved
-        ?"Linked to E-Class "+assessmentType+" ("+(assessmentType==="ST1"?"Summative Test 1":assessmentType==="ST2"?"Summative Test 2":"Term Exam")+") for "+term+"."
+      $("mpsNotice").textContent=saved
+        ?"Linked to E-Class "+assessmentType+" ("+(assessmentType==="ST1"?"Summative Test 1":assessmentType==="ST2"?"Summative Test 2":"Term Exam")+")"
+          +(mapehRecords?" combining Music and Arts and PE and Health":recordSelection.mapehGroup?" for "+subject:"")
+          +" for "+term+"."
         :"No saved E-Class record found for "+assessmentType+" and "+term+".";
     }catch(error){
       if(requestId!==mpsRecordRequestId)return;
