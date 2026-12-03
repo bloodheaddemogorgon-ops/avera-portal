@@ -19,6 +19,8 @@ grade5-portal-database.sqlite-wal
 !grade5-portal-database-template.xlsx
 !Grading Sheet.xlsx
 !SF9.xlsx
+!assets/templates/
+!assets/templates/*.xlsx
 !data/who-growth-reference-2007/
 !data/who-growth-reference-2007/*.xlsx
 grade5-portal-database.xlsx

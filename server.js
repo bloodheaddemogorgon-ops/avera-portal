@@ -105,14 +105,16 @@ const APPEARANCE_THEMES = new Set([
   "amethyst", "emerald", "slate", "nord", "cherry", "electric", "navy-gold",
 ]);
 const SF2_TEMPLATE_PATH = path.join(__dirname, "SF2.xlsx");
-const SF8_TEMPLATE_PATH = path.join(__dirname, "SF8.xlsx");
+const PUBLIC_TEMPLATES_DIRECTORY = path.join(__dirname, "assets", "templates");
+const SF8_TEMPLATE_PATH = path.join(PUBLIC_TEMPLATES_DIRECTORY, "SF8.xlsx");
 const GENERATED_REPORTS_DIRECTORY = path.join(__dirname, "downloads", "generated-reports");
 const SF9_TEMPLATE_PATH = path.join(__dirname, "SF9.xlsx");
 const GRADE_SHEET_TEMPLATE_PATH = path.join(__dirname, "Grading Sheet.xlsx");
-const ECLASS_TEMPLATE_PATH = path.join(__dirname, "E-CLASS.xlsx");
+const ECLASS_TEMPLATE_PATH = path.join(PUBLIC_TEMPLATES_DIRECTORY, "E-CLASS.xlsx");
+const RMA_TEMPLATE_PATH = path.join(PUBLIC_TEMPLATES_DIRECTORY, "RMA TEMP.xlsx");
 const MPS_TEMPLATE_PATH = path.join(__dirname, "MPS TEMPLATE.docx");
-const CLASS_PROGRAM_TEMPLATE_PATH = path.join(__dirname, "CLASS PROGRAM.docx");
-const TEACHER_PROGRAM_TEMPLATE_PATH = path.join(__dirname, "TEACHER'S PROGRAM.docx");
+const CLASS_PROGRAM_TEMPLATE_PATH = path.join(PUBLIC_TEMPLATES_DIRECTORY, "CLASS PROGRAM.docx");
+const TEACHER_PROGRAM_TEMPLATE_PATH = path.join(PUBLIC_TEMPLATES_DIRECTORY, "TEACHER'S PROGRAM.docx");
 const SF9_LOGO_INCHES = 1.44;
 const SF9_LOGO_PIXELS = SF9_LOGO_INCHES * 96;
 const SF9_LOGO_BORDER_POINTS = 0.25;
@@ -352,20 +354,28 @@ async function updateTeacherProgramHeader(archive, profile, programLabel) {
   const headerFile = archive.file("word/header1.xml");
   if (!headerFile) throw new Error(`The ${programLabel} template is missing its school header.`);
   let headerXml = await headerFile.async("string");
-  headerXml = replaceWordParagraphText(headerXml, "Region IX, Zamboanga Peninsula", profile.region);
+  headerXml = replaceWordParagraphText(headerXml, "REGION NAME", profile.region);
   headerXml = replaceWordParagraphText(
     headerXml,
-    "SCHOOLS DIVISION OF ZAMBOANGA DEL SUR",
+    "SCHOOLS DIVISION OF DIVISION NAME",
     teacherClassProgramDivision(profile.division),
   );
-  headerXml = replaceWordParagraphText(headerXml, "Margosatubig District", teacherClassProgramDistrict(profile.district));
+  headerXml = replaceWordParagraphText(headerXml, "DISTRICT NAME", teacherClassProgramDistrict(profile.district));
   headerXml = replaceWordParagraphText(
     headerXml,
-    "BALINTAWAK ELEMENTARY SCHOOL",
+    "SCHOOL NAME",
     String(profile.schoolName || "").toLocaleUpperCase(),
   );
   headerXml = replaceWordParagraphFieldValue(headerXml, "School ID:", profile.schoolId);
   archive.file("word/header1.xml", headerXml);
+}
+
+async function createTeacherProgramPhotoBuffer(profilePhoto, width, height) {
+  return profilePhoto
+    ? sharp(profilePhoto.buffer).resize(width, height, { fit: "cover" }).jpeg({ quality: 90 }).toBuffer()
+    : sharp({
+      create: { width, height, channels: 3, background: "#ffffff" },
+    }).jpeg().toBuffer();
 }
 
 async function createTeacherClassProgramWordDocument(data, profile, students, profilePhoto) {
@@ -419,11 +429,7 @@ async function createTeacherClassProgramWordDocument(data, profile, students, pr
   documentXml = replaceWordParagraphText(documentXml, "School Head’s Position", profile.schoolHeadPosition);
   documentXml = replaceWordParagraphText(documentXml, "SUPERVISOR’S NAME", profile.districtSupervisor);
   await updateTeacherProgramHeader(archive, profile, "class program");
-  const photoBuffer = profilePhoto
-    ? await sharp(profilePhoto.buffer).resize(259, 314, { fit: "cover" }).jpeg({ quality: 90 }).toBuffer()
-    : await sharp({
-      create: { width: 259, height: 314, channels: 3, background: "#ffffff" },
-    }).jpeg().toBuffer();
+  const photoBuffer = await createTeacherProgramPhotoBuffer(profilePhoto, 259, 314);
   archive.file("word/media/image1.jpg", photoBuffer);
   const tables = documentXml.match(/<w:tbl\b[\s\S]*?<\/w:tbl>/g) || [];
   if (tables.length === 0) throw new Error("The class program template does not contain its schedule table.");
@@ -485,7 +491,7 @@ async function createTeacherClassProgramWordDocument(data, profile, students, pr
   return archive.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
-async function createTeacherProgramWordDocument(profile, students) {
+async function createTeacherProgramWordDocument(profile, students, profilePhoto) {
   if (!profile || !Array.isArray(students)) {
     throw new Error("The teacher profile and class roster are required to export the teacher's program.");
   }
@@ -532,13 +538,17 @@ async function createTeacherProgramWordDocument(profile, students) {
   documentXml = alignWordParagraphFields(documentXml, [{ label: "Eligibility:", position: 6000 }]);
   documentXml = alignWordParagraphFields(documentXml, [{ label: "Educational Qualification:", position: 6000 }]);
   documentXml = breakWordParagraphBeforeField(documentXml, "Length of Service:");
-  documentXml = replaceWordParagraphText(documentXml, "BONN ERVIN F. LUGATIMAN", profile.name);
-  documentXml = replaceWordParagraphText(documentXml, "JIMUEL F. CABULONG", profile.schoolHead);
-  documentXml = replaceWordParagraphText(documentXml, "School Principal-I", profile.schoolHeadPosition);
-  documentXml = replaceWordParagraphText(documentXml, "SARAH A. LUMABO,EdD", profile.districtSupervisor);
+  documentXml = replaceWordParagraphText(documentXml, "TEACHER NAME", profile.name);
+  documentXml = replaceWordParagraphText(documentXml, "SCHOOL HEAD NAME", profile.schoolHead);
+  documentXml = replaceWordParagraphText(documentXml, "SCHOOL HEAD POSITION", profile.schoolHeadPosition);
+  documentXml = replaceWordParagraphText(documentXml, "SUPERVISOR NAME", profile.districtSupervisor);
   archive.file("word/document.xml", documentXml);
 
   await updateTeacherProgramHeader(archive, profile, "teacher's program");
+  if (!archive.file("word/media/image1.jpg")) {
+    throw new Error("The teacher's program template is missing its photo placeholder.");
+  }
+  archive.file("word/media/image1.jpg", await createTeacherProgramPhotoBuffer(profilePhoto, 271, 327));
   return archive.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
 
@@ -9963,7 +9973,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       throw new HttpError(400, "The RMA template supports up to 99 learners per class.");
     }
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(path.join(__dirname, "RMA TEMP.xlsx"));
+    await workbook.xlsx.readFile(RMA_TEMPLATE_PATH);
     const scoreSheet = workbook.getWorksheet("RMAKS2 Scoresheet");
     if (!scoreSheet) {
       throw new Error("The RMA template is missing a required worksheet.");
@@ -13189,7 +13199,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           buffer = await createTeacherClassProgramWordDocument(data, profile, roster.students, profilePhoto);
         } else {
           const roster = await listStudents(session);
-          buffer = await createTeacherProgramWordDocument(profile, roster.students);
+          const profilePhoto = profile.hasPhoto ? await findTeacherPhoto(session.userId) : null;
+          buffer = await createTeacherProgramWordDocument(profile, roster.students, profilePhoto);
         }
         const filename = isClassProgram
           ? `${grade}-${section}_Class Program_${schoolYear}.docx`

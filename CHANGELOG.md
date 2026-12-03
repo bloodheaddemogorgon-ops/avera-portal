@@ -1,5 +1,14 @@
 # GraceDesk Changelog
 
+## v1.0.74
+
+### Highlights
+- Restored Windows automatic updates with published installer metadata and matching setup files.
+- Added the blank export templates required for SF8, E-Class, RMA, and class/teacher programs.
+- Removed preset staff details and photos from program templates, and excluded local source documents from the Windows installer.
+
+---
+
 ## v1.0.73
 
 ### Highlights

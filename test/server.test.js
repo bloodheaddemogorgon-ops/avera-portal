@@ -1813,10 +1813,9 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Added separate Music and Arts and PE and Health MPS rows, with MAPEH MPS averaging both components.",
-      "Normalized EPP and TLE aliases so E-Class records remain available across grade-level naming differences.",
-      "Right-aligned and italicized MAPEH component labels for clearer hierarchy.",
-      "Renamed the Teacher Profile tab to School Profile and reordered its school information fields.",
+      "Fixed Windows app updates by publishing the installer files and update metadata required by installed apps.",
+      "Added clean export templates for SF8, E-Class, RMA, and class/teacher programs.",
+      "Removed preset staff details and photos from program templates, and excluded local source documents from packaging.",
     ],
   );
 });
@@ -1985,7 +1984,7 @@ test("E-Class card provides a scoped workbook download", async () => {
   assert.match(portalPage, /if\(!students\.length\)throw new Error\("The E-Class table has no learner records to export\."\)/);
   assert.match(portalPage, /student\.values\.length!==25/);
   assert.match(portalPage, /Array\.from\(highestScoreRow\.cells\)\.slice\(1\)\.map/);
-  assert.match(serverSource, /ECLASS_TEMPLATE_PATH = path\.join\(__dirname, "E-CLASS\.xlsx"\)/);
+  assert.match(serverSource, /ECLASS_TEMPLATE_PATH = path\.join\(PUBLIC_TEMPLATES_DIRECTORY, "E-CLASS\.xlsx"\)/);
   assert.match(serverSource, /workbookXml = workbookXml\.replaceAll\("TERM 1", term\.toUpperCase\(\)\)/);
   assert.match(serverSource, /archive\.generateAsync\(/);
 });
@@ -2160,11 +2159,26 @@ test("E-Class export fills the project workbook template with current app record
   assert.equal(savedProfile.endOfSchoolYear, "2027-03-31");
 
   const templateWorkbook = new ExcelJS.Workbook();
-  const templatePath = path.join(__dirname, "..", "E-CLASS.xlsx");
+  const templatePath = path.join(__dirname, "..", "assets", "templates", "E-CLASS.xlsx");
   await templateWorkbook.xlsx.readFile(templatePath);
   const templateSheet = templateWorkbook.getWorksheet("TERM 1");
   const templateZip = await JSZip.loadAsync(await fs.readFile(templatePath));
-  const templateWorksheetXml = await templateZip.file("xl/worksheets/sheet1.xml").async("string");
+  const templateWorkbookXml = await templateZip.file("xl/workbook.xml").async("string");
+  const templateRelationshipsXml = await templateZip.file("xl/_rels/workbook.xml.rels").async("string");
+  const templateWorksheetTag = [...templateWorkbookXml.matchAll(/<sheet\b[^>]*\/>/g)]
+    .map(([tag]) => tag)
+    .find((tag) => /\bname="TERM 1"/.test(tag));
+  assert.ok(templateWorksheetTag, "E-Class template contains its TERM 1 worksheet");
+  const templateRelationshipId = templateWorksheetTag.match(/\br:id="([^"]+)"/)?.[1];
+  const templateWorksheetRelationship = [...templateRelationshipsXml.matchAll(/<Relationship\b[^>]*\/>/g)]
+    .map(([tag]) => tag)
+    .find((tag) => tag.match(/\bId="([^"]+)"/)?.[1] === templateRelationshipId);
+  const templateWorksheetTarget = templateWorksheetRelationship?.match(/\bTarget="([^"]+)"/)?.[1];
+  assert.ok(templateWorksheetTarget, "E-Class worksheet relationship has a target");
+  const templateWorksheetPath = templateWorksheetTarget.startsWith("/")
+    ? templateWorksheetTarget.slice(1)
+    : path.posix.normalize(path.posix.join("xl", templateWorksheetTarget));
+  const templateWorksheetXml = await templateZip.file(templateWorksheetPath).async("string");
   const students = [];
   for (const [index, student] of [
     { firstName: "Jordan", lastName: "Learner", gender: "Male" },
@@ -2358,13 +2372,17 @@ test("E-Class export fills the project workbook template with current app record
   const outputWorkbook = new ExcelJS.Workbook();
   const outputBuffer = Buffer.from(await exportResponse.arrayBuffer());
   const outputZip = await JSZip.loadAsync(outputBuffer);
-  assert.ok(outputZip.file("xl/worksheets/sheet1.xml"), "the original worksheet part is retained");
-  assert.equal(outputZip.file("xl/worksheets/sheet2.xml"), null, "the export retains the template worksheet part");
-  const outputWorksheetXml = await outputZip.file("xl/worksheets/sheet1.xml").async("string");
+  assert.ok(outputZip.file(templateWorksheetPath), "the original worksheet part is retained");
+  const otherWorksheetPath = templateWorksheetPath === "xl/worksheets/sheet1.xml"
+    ? "xl/worksheets/sheet2.xml"
+    : "xl/worksheets/sheet1.xml";
+  assert.equal(outputZip.file(otherWorksheetPath), null, "the export retains the template worksheet part");
+  const outputWorksheetXml = await outputZip.file(templateWorksheetPath).async("string");
   assert.match(outputWorksheetXml, /xmlns:xr="http:\/\/schemas\.microsoft\.com\/office\/spreadsheetml\/2014\/revision"/);
   assert.match(outputWorksheetXml, /xr:uid=/);
   assert.equal(outputWorksheetXml.match(/<dataValidation\b/g)?.length, templateWorksheetXml.match(/<dataValidation\b/g)?.length);
-  assert.match((await outputZip.file("xl/_rels/workbook.xml.rels").async("string")), /Target="worksheets\/sheet1\.xml"/);
+  assert.ok((await outputZip.file("xl/_rels/workbook.xml.rels").async("string"))
+    .includes(`Target="${templateWorksheetTarget}"`));
   await outputWorkbook.xlsx.load(outputBuffer);
   assert.deepEqual(outputWorkbook.worksheets.map((sheet) => sheet.name), ["TERM 2"]);
   const outputSheet = outputWorkbook.getWorksheet("TERM 2");
@@ -3087,6 +3105,11 @@ test("teacher class program saves editable times and derives each period duratio
     `attachment; filename="${profileForFilename.grade}-TEACHER'S PROGRAM_2026-2027.docx"`,
   );
   const teacherProgramArchive = await JSZip.loadAsync(Buffer.from(await teacherProgramResponse.arrayBuffer()));
+  const teacherProgramPhoto = await teacherProgramArchive.file("word/media/image1.jpg").async("nodebuffer");
+  const teacherProgramPhotoMetadata = await sharp(teacherProgramPhoto).metadata();
+  assert.deepEqual([teacherProgramPhotoMetadata.width, teacherProgramPhotoMetadata.height], [271, 327]);
+  const teacherProgramPhotoStats = await sharp(teacherProgramPhoto).stats();
+  assert.ok(teacherProgramPhotoStats.channels[2].mean > teacherProgramPhotoStats.channels[0].mean);
   const teacherProgramDocument = await teacherProgramArchive.file("word/document.xml").async("string");
   new SaxesParser().write(teacherProgramDocument).close();
   const teacherProgramText = [...teacherProgramDocument.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
@@ -5979,7 +6002,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   const sf8ReportBuffer = Buffer.from(await sf8Export.arrayBuffer());
   assert.deepEqual(await fs.readFile(sf8ReportPath), sf8ReportBuffer);
   const sf8Archive = await JSZip.loadAsync(sf8ReportBuffer);
-  const sourceSF8Archive = await JSZip.loadAsync(await fs.readFile(path.join(__dirname, "..", "SF8.xlsx")));
+  const sourceSF8Archive = await JSZip.loadAsync(await fs.readFile(path.join(__dirname, "..", "assets", "templates", "SF8.xlsx")));
   const sf8WorkbookXml = await sf8Archive.file("xl/workbook.xml").async("string");
   assert.doesNotMatch(sf8WorkbookXml, /<definedName name="(?:BMI|HEIGHT)">/);
   assert.match(sf8WorkbookXml, /<definedName name="HFAFEMALE">/);
@@ -6002,7 +6025,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   const sf8Sheet = sf8Workbook.getWorksheet("Nutritional Status");
   assert.ok(sf8Sheet);
   const sourceSF8Workbook = new ExcelJS.Workbook();
-  await sourceSF8Workbook.xlsx.readFile(path.join(__dirname, "..", "SF8.xlsx"));
+  await sourceSF8Workbook.xlsx.readFile(path.join(__dirname, "..", "assets", "templates", "SF8.xlsx"));
   const sourceSF8Sheet = sourceSF8Workbook.getWorksheet("Nutritional Status");
   assert.deepEqual(sf8Sheet.pageSetup, sourceSF8Sheet.pageSetup);
   assert.deepEqual(sf8Sheet.pageSetup.margins, sourceSF8Sheet.pageSetup.margins);
@@ -7064,7 +7087,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.equal(template.items.length, 42);
   assert.equal(template.items.find(({ key }) => key === "17").maximum, 3);
   const rmaTemplateWorkbook = new ExcelJS.Workbook();
-  await rmaTemplateWorkbook.xlsx.readFile(path.join(__dirname, "..", "RMA TEMP.xlsx"));
+  await rmaTemplateWorkbook.xlsx.readFile(path.join(__dirname, "..", "assets", "templates", "RMA TEMP.xlsx"));
   const rmaSourceScoresheet = rmaTemplateWorkbook.getWorksheet("RMAKS2 Scoresheet");
   assert.ok(rmaSourceScoresheet, "RMA template scoresheet exists");
   const templateItemValues = [];
@@ -7242,7 +7265,7 @@ test("registrations persist in the workbook and can sign in after a restart", as
   const templateWorkbook = new ExcelJS.Workbook();
   await templateWorkbook.xlsx.load(Buffer.from(await templateXlsxExport.arrayBuffer()));
   const sourceRmaTempWorkbook = new ExcelJS.Workbook();
-  await sourceRmaTempWorkbook.xlsx.readFile(path.join(__dirname, "..", "RMA TEMP.xlsx"));
+  await sourceRmaTempWorkbook.xlsx.readFile(path.join(__dirname, "..", "assets", "templates", "RMA TEMP.xlsx"));
   assert.deepEqual(templateWorkbook.worksheets.map(({ name }) => name), [
     "RMAKS2 Scoresheet",
   ]);
