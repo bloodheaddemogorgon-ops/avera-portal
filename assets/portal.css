@@ -643,24 +643,24 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .table-wrap{overflow-x:auto}
 .student-table{width:100%;border-collapse:collapse;text-align:left}
 .grade-summary-table{min-width:1180px}
-.grade-summary-table th,.grade-summary-table td{padding:9px 10px;border:1px solid #e6e6e6;text-align:center;vertical-align:middle}
+.grade-summary-table th,.grade-summary-table td{padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-border);text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums}
 .grade-summary-table th{white-space:normal}
-.grade-summary-table th{background-color:#f5f5f5}
+.grade-summary-table th{background-color:var(--ds-surface);color:var(--ds-text)}
 .grade-summary-table .summary-index{width:38px;text-align:right}
 .grade-summary-table .summary-learner{text-align:left;min-width:230px}
-.grade-summary-table .summary-average{font-weight:700;background:var(--soft)}
+.grade-summary-table .summary-average{font-weight:700;background:var(--ds-surface);color:var(--ds-text)}
 .grade-descriptor{display:block;margin-top:3px;color:var(--muted);font-size:.72rem;font-weight:600;line-height:1.35}
-.grade-interpretation{margin:14px 0 0;padding:12px 16px;border-radius:10px;background:var(--field);color:var(--muted);font-size:.8rem}
+.grade-interpretation{margin:var(--ds-space-4) 0 0;padding:var(--ds-space-3) var(--ds-space-4);border-radius:var(--ds-radius-surface);background:var(--ds-surface);color:var(--ds-muted);font-size:var(--ds-type-sm)}
 .grade-interpretation ul{display:grid;gap:4px;margin:0;padding-left:20px}
-.grade-interpretation a{text-decoration:none;color:#464feb}
-.grade-interpretation a:hover{text-decoration:underline}
+.grade-interpretation a{text-decoration:underline;text-underline-offset:2px;color:var(--ds-accent)}
+.grade-interpretation a:hover{text-decoration-thickness:2px}
 .grade-interpretation-sources{margin:10px 0 0}
-.grade-summary-controls{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px}
-.grade-summary-controls label{margin:0;font-size:.8rem}
-.grade-summary-controls select{min-height:38px;padding:7px 30px 7px 10px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit}
+.grade-summary-controls{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--ds-space-2)}
+.grade-summary-controls label{margin:0;color:var(--ds-muted);font-size:var(--ds-type-sm);font-weight:600}
+.grade-summary-controls select{min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit}
 .grade-summary-controls .form-field{min-width:150px;margin:0}
 .grade-summary-controls .form-field label{display:block;margin:0 0 5px}
-.grade-summary-controls .btn{width:auto;margin:0;padding:9px 12px;font-size:.84rem}
+.grade-summary-controls .btn{width:auto;margin:0;padding:var(--ds-space-2) var(--ds-space-3);font-size:var(--ds-type-sm)}
 .reading-subtabs{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;margin:0 0 20px}
 .reading-tab-group{min-width:0;padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--card);box-shadow:0 1px 2px rgba(20,28,50,.04)}
 .reading-tab-group[data-tab-kind="report"]{border-top:3px solid #5685cc}
