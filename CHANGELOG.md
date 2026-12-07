@@ -10,6 +10,7 @@
 ### Reliability and stability
 - Added regression coverage for separate assessment cycles, attendance-summary ownership and date filtering, and responsive navigation.
 - Updated the production PDF dependency tree to a patched DOMPurify version.
+- Limited Windows release packaging to x64 because Electron 45 no longer provides a Windows ia32 runtime.
 
 ---
 

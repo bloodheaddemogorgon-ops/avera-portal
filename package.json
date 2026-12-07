@@ -20,7 +20,6 @@
     "desktop": "electron .",
     "dist:win": "electron-builder --win nsis --publish never",
     "dist:win:x64": "electron-builder --win nsis --x64 --publish never",
-    "dist:win:ia32": "electron-builder --win nsis --ia32 --config.publish.channel=latest-ia32 --publish never",
     "dist:mac": "electron-builder --mac dmg zip --arm64 --publish never",
     "dist:mac:x64": "electron-builder --mac dmg zip --x64 --publish never",
     "release": "node scripts/release.js",

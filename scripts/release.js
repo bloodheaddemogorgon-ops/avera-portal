@@ -101,42 +101,27 @@ if (existingRelease.ok) {
   console.log(`Resuming draft release ${tag}...`);
 }
 
-const x64Only = process.argv.includes("--x64-only");
 const releaseDir = path.join(root, "release");
 const expectedAssets = [
   `GraceDesk-Setup-${version}-x64.exe`,
   `GraceDesk-Setup-${version}-x64.exe.blockmap`,
   "latest.yml",
 ];
-if (!x64Only) {
-  expectedAssets.push(
-    `GraceDesk-Setup-${version}-ia32.exe`,
-    `GraceDesk-Setup-${version}-ia32.exe.blockmap`,
-    "latest-ia32.yml",
-  );
-}
 
 console.log(`Building GraceDesk ${version}...`);
 run("npm", ["run", "check"]);
 if (releaseDraftExists) {
   const missingLocalAssets = expectedAssets.filter((name) => !fs.existsSync(path.join(releaseDir, name)));
-  if (missingLocalAssets.some((name) => name.includes("-x64.") || name === "latest.yml")) {
-    run("npm", ["run", "dist:win:x64"]);
-  }
-  if (!x64Only && missingLocalAssets.some((name) => name.includes("-ia32.") || name === "latest-ia32.yml")) {
-    run("npm", ["run", "dist:win:ia32"]);
-  }
+  if (missingLocalAssets.length > 0) run("npm", ["run", "dist:win:x64"]);
 } else {
   run("npm", ["run", "dist:win:x64"]);
-  if (!x64Only) run("npm", ["run", "dist:win:ia32"]);
 }
 
 const assets = fs.readdirSync(releaseDir)
   .filter((name) => name.includes(version)
     && (name.endsWith(".exe") || name.endsWith(".blockmap"))
-    && (!x64Only || name.includes("-x64.")))
+    && name.includes("-x64."))
   .concat(fs.existsSync(path.join(releaseDir, "latest.yml")) ? ["latest.yml"] : [])
-  .concat(!x64Only && fs.existsSync(path.join(releaseDir, "latest-ia32.yml")) ? ["latest-ia32.yml"] : [])
   .map((name) => path.join(releaseDir, name));
 
 const assetNames = new Set(assets.map((file) => path.basename(file)));
