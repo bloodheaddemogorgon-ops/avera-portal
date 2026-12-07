@@ -22,7 +22,6 @@
   var nutritionalAssessmentDates={};
   var nutritionalAssessmentDateSaving=false;
   var nutritionalStatusRosterRequestId=0;
-  var rosterParents=[];
   var spinWheelRosterEntries=[];
   var spinWheelRemovedIds=new Set();
   var inactiveStudentIds=new Set();
@@ -66,6 +65,7 @@
   var mpsReportContext="";
   var mpsRecordRequestId=0;
   var mpsSummaryRequestId=0;
+  var mpsSummaryPdfLibraryPromise=null;
   var philIriRequestId=0;
   var philIriAutosaveTimer=null;
   var philIriSaving=false;
@@ -579,6 +579,105 @@
     $("studentDetailView").hidden=visible;
   }
 
+  async function loadStudentAbsences(student,section){
+    var heading=document.createElement("h3");
+    heading.textContent="Absence summary";
+    var content=document.createElement("div");
+    content.className="student-absence-content";
+    content.setAttribute("aria-live","polite");
+    content.textContent="Loading saved attendance...";
+    section.append(heading,content);
+    try{
+      var result=await api("/api/students/"+encodeURIComponent(student.id)+"/attendance/absences");
+      if(result.studentId!==student.id||!Array.isArray(result.absences)
+        ||!result.firstDayOfSchool||!result.endOfSchoolYear){
+        throw new Error("The server returned an invalid absence summary.");
+      }
+      function dateLabel(date){
+        return new Date(date+"T00:00:00.000Z").toLocaleDateString(undefined,{
+          month:"short",day:"numeric",year:"numeric",timeZone:"UTC"
+        });
+      }
+      content.replaceChildren();
+      var overview=document.createElement("div");
+      overview.className="student-absence-overview";
+      var metric=document.createElement("div");
+      metric.className="student-absence-metric";
+      var count=document.createElement("strong");
+      var countLabel=document.createElement("span");
+      metric.append(count,countLabel);
+      var period=document.createElement("div");
+      period.className="student-absence-period";
+      var periodLabel=document.createElement("strong");
+      periodLabel.textContent="Current school year";
+      var range=document.createElement("span");
+      range.textContent=dateLabel(result.firstDayOfSchool)+" – "+dateLabel(result.endOfSchoolYear);
+      period.append(periodLabel,range);
+      overview.append(metric,period);
+      content.appendChild(overview);
+      var filter=document.createElement("label");
+      filter.className="student-absence-filter";
+      var filterLabel=document.createElement("span");
+      filterLabel.textContent="Show absences for";
+      var monthSelect=document.createElement("select");
+      var allMonths=document.createElement("option");
+      allMonths.value="";
+      allMonths.textContent="All months";
+      monthSelect.appendChild(allMonths);
+      var monthDate=new Date(result.firstDayOfSchool.slice(0,7)+"-01T00:00:00.000Z");
+      var lastMonth=result.endOfSchoolYear.slice(0,7);
+      while(monthDate.toISOString().slice(0,7)<=lastMonth){
+        var option=document.createElement("option");
+        option.value=monthDate.toISOString().slice(0,7);
+        option.textContent=monthDate.toLocaleDateString(undefined,{month:"long",year:"numeric",timeZone:"UTC"});
+        monthSelect.appendChild(option);
+        monthDate.setUTCMonth(monthDate.getUTCMonth()+1);
+      }
+      filter.append(filterLabel,monthSelect);
+      content.appendChild(filter);
+      var list=document.createElement("ul");
+      list.className="student-absence-list";
+      var empty=document.createElement("p");
+      empty.className="student-absence-empty";
+      content.append(list,empty);
+      function renderAbsences(){
+        var selectedMonth=monthSelect.value;
+        var absences=result.absences.filter(function(absence){
+          return !selectedMonth||absence.date.slice(0,7)===selectedMonth;
+        });
+        count.textContent=String(absences.length);
+        countLabel.textContent=absences.length===1?"day absent":"days absent";
+        list.replaceChildren();
+        absences.forEach(function(absence){
+          var item=document.createElement("li");
+          var details=document.createElement("div");
+          details.className="student-absence-entry";
+          var date=document.createElement("time");
+          date.dateTime=absence.date;
+          date.textContent=dateLabel(absence.date);
+          var reason=document.createElement("p");
+          reason.textContent=absence.reason||"No reason provided";
+          details.append(date,reason);
+          var status=document.createElement("span");
+          status.className="student-absence-status";
+          status.textContent=absence.status==="Absent"?"Cutting class":"Absent";
+          item.append(details,status);
+          list.appendChild(item);
+        });
+        list.hidden=absences.length===0;
+        empty.hidden=absences.length!==0;
+        empty.textContent=selectedMonth
+          ?"No absences recorded for this month."
+          :"No absences recorded for this school year.";
+      }
+      monthSelect.addEventListener("change",renderAbsences);
+      renderAbsences();
+    }catch(error){
+      content.classList.add("error");
+      content.textContent="Unable to load absence summary: "+error.message;
+    }
+  }
+
   function showStudentDetail(student){
     var view=$("studentDetailView");
     view.replaceChildren();
@@ -653,70 +752,10 @@
       section.append(heading,grid);
       view.appendChild(section);
     });
-    var parentSection=document.createElement("section");
-    parentSection.className="student-detail-group";
-    var parentHeading=document.createElement("h3");
-    parentHeading.textContent="Parent access";
-    var parentDescription=document.createElement("p");
-    parentDescription.className="student-parent-link-help";
-    parentDescription.textContent="Link a parent account to share this pupil's attendance, reading progress, and term grades in the Parent Portal.";
-    var parentControls=document.createElement("div");
-    parentControls.className="student-parent-link-controls";
-    var parentField=document.createElement("div");
-    parentField.className="form-field";
-    var parentLabel=document.createElement("label");
-    parentLabel.htmlFor="studentParentAccount";
-    parentLabel.textContent="Parent / Guardian account";
-    var parentSelect=document.createElement("select");
-    parentSelect.id="studentParentAccount";
-    parentSelect.setAttribute("aria-label","Choose a parent account for "+fullName);
-    parentSelect.add(new Option("No parent linked", ""));
-    rosterParents.forEach(function(parent){
-      var label=parent.name+(parent.email?" · "+parent.email:"");
-      parentSelect.add(new Option(label,parent.id));
-    });
-    parentSelect.value=rosterParents.some(function(parent){return parent.id===student.parentUserId})
-      ?student.parentUserId
-      :"";
-    parentField.append(parentLabel,parentSelect);
-    var saveParentButton=document.createElement("button");
-    saveParentButton.type="button";
-    saveParentButton.className="btn ghost";
-    saveParentButton.textContent="Save parent link";
-    saveParentButton.addEventListener("click",async function(){
-      saveParentButton.disabled=true;
-      saveParentButton.textContent="Saving...";
-      $("studentNotice").textContent="";
-      $("studentNotice").classList.remove("error");
-      try{
-        var result=await api("/api/students/"+encodeURIComponent(student.id)+"/parent",{
-          method:"PUT",
-          headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({parentUserId:parentSelect.value})
-        });
-        if(!result.saved)throw new Error("The parent link was not saved. Refresh the roster and try again.");
-        student.parentUserId=result.parentUserId||"";
-        var rosterStudent=rosterStudents.find(function(item){return item.id===student.id});
-        if(rosterStudent)rosterStudent.parentUserId=student.parentUserId;
-        $("studentNotice").textContent=student.parentUserId
-          ?"Parent account linked. Their portal will show this pupil's shared records."
-          :"Parent account unlinked.";
-      }catch(error){
-        $("studentNotice").textContent=error.message;
-        $("studentNotice").classList.add("error");
-      }finally{
-        saveParentButton.disabled=false;
-        saveParentButton.textContent="Save parent link";
-      }
-    });
-    parentControls.append(parentField,saveParentButton);
-    var parentHelp=document.createElement("p");
-    parentHelp.className="student-parent-link-help";
-    parentHelp.textContent=rosterParents.length
-      ?"Choose an account registered with this class. Parents can sign up using the class code."
-      :"No parent accounts are registered for this class yet. Share your class code so parents can sign up.";
-    parentSection.append(parentHeading,parentDescription,parentControls,parentHelp);
-    view.appendChild(parentSection);
+    var absences=document.createElement("section");
+    absences.className="student-detail-group student-absence-card";
+    view.appendChild(absences);
+    loadStudentAbsences(student,absences);
     setStudentListVisible(false);
     view.scrollIntoView({block:"start"});
   }
@@ -1111,10 +1150,6 @@
       if(!Array.isArray(rosterStudents)){
         throw new Error("The roster response is outdated. Restart the portal server to load the updated backend.");
       }
-      if(!Array.isArray(result.parents)){
-        throw new Error("The roster response is outdated. Restart the portal server to load parent account links.");
-      }
-      rosterParents=result.parents;
       if(Array.isArray(result.sectionsHandled)){
         handledSections=result.sectionsHandled;
         populateSectionControls(activeStudentSection);
@@ -1154,16 +1189,19 @@
   }
 
   async function loadNutritionalStatusRoster(){
+    if(nutritionalMeasurementsSaving||nutritionalStatusExporting||nutritionalAssessmentDateSaving)return;
     var requestId=++nutritionalStatusRosterRequestId;
     var measurementDateInput=$("nutritionalMeasurementDate");
     var today=localISODate();
     var cycle=nutritionalAssessmentCycle;
+    measurementDateInput.disabled=true;
+    measurementDateInput.value="";
+    measurementDateInput.onchange=null;
     $("exportSF8").disabled=true;
     $("editNutritionalMeasurements").disabled=true;
     $("editNutritionalMeasurements").textContent="Edit Measurements";
     $("editNutritionalMeasurements").dataset.editing="false";
     $("saveNutritionalMeasurements").disabled=true;
-    if(!measurementDateInput.value)measurementDateInput.value=today;
     measurementDateInput.max=today;
     $("nutritionalRosterNotice").textContent="";
     $("nutritionalRosterNotice").classList.remove("error");
@@ -1317,6 +1355,7 @@
         updateNutritionalCalculations(row);
       });
       updateNutritionalSaveButton();
+      measurementDateInput.disabled=false;
     }catch(error){
       if(requestId!==nutritionalStatusRosterRequestId)return;
       $("nutritionalRosterCount").textContent="Unable to load";
@@ -9164,7 +9203,6 @@
     window.dispatchEvent(new Event("lessonPlanSourcesClear"));
     currentUser=user;
     rosterStudents=[];
-    rosterParents=[];
     mpsLearners=[];
     mpsReportContext="";
     var savedStudentSection=readStudentSectionPreference(user);
@@ -9567,6 +9605,206 @@
   $("refreshMpsSummary").onclick=function(){
     updateMpsSummaryMetadata();
     loadStudents().then(loadMpsSummaryFromEClass);
+  };
+  function getMpsSummaryPdfPaperSize(){
+    return {format:[210,297],fileName:"MPS-Summary-A4.pdf"};
+  }
+  function renderMpsSummaryPdf(pdf,report){
+    var pageWidth=pdf.internal.pageSize.getWidth();
+    var pageHeight=pdf.internal.pageSize.getHeight();
+    var margin=10;
+    var contentWidth=pageWidth-margin*2;
+    var cursorY=12;
+    function textContent(element){
+      return element?String(element.textContent||"").replace(/\s+/g," ").trim():"";
+    }
+    function drawCell(text,x,y,width,height,align,fontSize,bold,fillColor){
+      pdf.setDrawColor(115,125,140);
+      pdf.setLineWidth(0.2);
+      if(fillColor){
+        pdf.setFillColor(fillColor[0],fillColor[1],fillColor[2]);
+        pdf.rect(x,y,width,height,"FD");
+      }else{
+        pdf.rect(x,y,width,height,"S");
+      }
+      pdf.setFont("helvetica",bold?"bold":"normal");
+      pdf.setFontSize(fontSize);
+      pdf.setTextColor(23,32,51);
+      var lines=pdf.splitTextToSize(String(text||""),Math.max(1,width-2));
+      if(!lines.length)lines=[""];
+      var lineHeight=fontSize*0.36;
+      var textY=y+(height-(lines.length-1)*lineHeight)/2+lineHeight*0.72;
+      pdf.text(lines,x+(align==="left"?1:width/2),textY,{align:align||"center"});
+    }
+    var title=textContent(report.querySelector("h1"));
+    var titleLines=pdf.splitTextToSize(title,contentWidth);
+    pdf.setFont("helvetica","bold");
+    pdf.setFontSize(11);
+    pdf.setTextColor(23,32,51);
+    pdf.text(titleLines,pageWidth/2,cursorY,{align:"center"});
+    cursorY+=titleLines.length*5+4;
+
+    var metadata=Array.from(report.querySelectorAll(".mps-summary-meta-field")).map(function(field){
+      var control=field.querySelector("input,select");
+      var value=control&&control.tagName==="SELECT"
+        ?(control.options[control.selectedIndex]?textContent(control.options[control.selectedIndex]):control.value)
+        :control?control.value:"";
+      return textContent(field.querySelector("label"))+": "+value;
+    });
+    var metadataColumnWidth=(contentWidth-8)/2;
+    pdf.setFont("helvetica","normal");
+    pdf.setFontSize(8);
+    metadata.forEach(function(value,index){
+      if(index%2===0&&index>0)cursorY+=4;
+      var column=index%2;
+      var x=margin+column*(metadataColumnWidth+8);
+      var lines=pdf.splitTextToSize(value,metadataColumnWidth);
+      pdf.setTextColor(39,52,74);
+      pdf.text(lines,x,cursorY);
+      if(column===1||index===metadata.length-1){
+        cursorY+=Math.max(4,lines.length*3.4);
+      }
+    });
+    cursorY+=3;
+
+    var table=report.querySelector(".mps-summary-table");
+    var headers=Array.from(table.querySelectorAll("thead th")).map(textContent);
+    var columnWidths=[31,22,18,31,42,46];
+    function drawTableHeader(){
+      var headerLines=headers.map(function(header,index){
+        pdf.setFont("helvetica","bold");
+        pdf.setFontSize(6.5);
+        return pdf.splitTextToSize(header,columnWidths[index]-2);
+      });
+      var headerHeight=Math.max.apply(null,headerLines.map(function(lines){return lines.length*2.8+3}))||10;
+      var x=margin;
+      headerLines.forEach(function(lines,index){
+        drawCell(lines.join("\n"),x,cursorY,columnWidths[index],headerHeight,"center",6.5,true,[241,244,247]);
+        x+=columnWidths[index];
+      });
+      cursorY+=headerHeight;
+    }
+    drawTableHeader();
+
+    var rows=Array.from(table.querySelectorAll("tbody tr"));
+    rows.forEach(function(row){
+      var cells=Array.from(row.cells).map(function(cell){
+        var control=cell.querySelector("input,output");
+        return control&&control.tagName==="INPUT"
+          ?control.value
+          :control?textContent(control):textContent(cell);
+      });
+      var cellLines=cells.map(function(value,index){
+        pdf.setFont("helvetica","normal");
+        pdf.setFontSize(7.5);
+        return pdf.splitTextToSize(value||"",columnWidths[index]-2);
+      });
+      var rowHeight=Math.max.apply(null,cellLines.map(function(lines){return lines.length*3.1+3}))||9;
+      rowHeight=Math.max(9,rowHeight);
+      if(cursorY+rowHeight>pageHeight-margin){
+        pdf.addPage();
+        cursorY=12;
+        drawTableHeader();
+      }
+      var x=margin;
+      cellLines.forEach(function(lines,index){
+        drawCell(
+          lines.join("\n"),x,cursorY,columnWidths[index],rowHeight,
+          index===0?"left":"center",7.5,false,null
+        );
+        x+=columnWidths[index];
+      });
+      cursorY+=rowHeight;
+    });
+
+    var totals=Array.from(report.querySelectorAll(".mps-summary-totals > div")).map(function(item){
+      return {
+        label:textContent(item.querySelector("span")),
+        value:textContent(item.querySelector("strong"))
+      };
+    });
+    var formulaLines=pdf.splitTextToSize(textContent(report.querySelector(".mps-summary-formula")),contentWidth);
+    var totalsHeight=21;
+    var formulaHeight=formulaLines.length*3.2+4;
+    if(cursorY+totalsHeight+formulaHeight>pageHeight-margin){
+      pdf.addPage();
+      cursorY=12;
+    }
+    var totalWidth=contentWidth/totals.length;
+    totals.forEach(function(total,index){
+      var x=margin+index*totalWidth;
+      pdf.setDrawColor(115,125,140);
+      pdf.setLineWidth(0.2);
+      pdf.rect(x,cursorY,totalWidth,totalsHeight,"S");
+      var labelLines=pdf.splitTextToSize(total.label,totalWidth-4);
+      pdf.setFont("helvetica","normal");
+      pdf.setFontSize(7.2);
+      pdf.setTextColor(39,52,74);
+      pdf.text(labelLines,x+2,cursorY+4);
+      pdf.setFont("helvetica","bold");
+      pdf.setFontSize(8.5);
+      pdf.setTextColor(23,32,51);
+      pdf.text(total.value,x+2,cursorY+17);
+    });
+    cursorY+=totalsHeight+3;
+    pdf.setFont("helvetica","normal");
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(52,64,84);
+    pdf.text(formulaLines,margin,cursorY);
+  }
+  function loadMpsSummaryPdfScript(src,isReady,errorMessage){
+    if(isReady())return Promise.resolve();
+    return new Promise(function(resolve,reject){
+      var script=document.createElement("script");
+      script.src=src;
+      script.async=true;
+      script.onload=function(){
+        if(isReady()){
+          resolve();
+          return;
+        }
+        reject(new Error(errorMessage));
+      };
+      script.onerror=function(){reject(new Error(errorMessage))};
+      document.head.appendChild(script);
+    });
+  }
+  function loadMpsSummaryPdfLibrary(){
+    if(window.jspdf&&typeof window.jspdf.jsPDF==="function"){
+      return Promise.resolve(window.jspdf.jsPDF);
+    }
+    if(!mpsSummaryPdfLibraryPromise){
+      mpsSummaryPdfLibraryPromise=loadMpsSummaryPdfScript(
+        "/assets/jspdf.umd.min.js",
+        function(){return window.jspdf&&typeof window.jspdf.jsPDF==="function"},
+        "The PDF library could not be loaded."
+      ).then(function(){
+        return window.jspdf.jsPDF;
+      }).catch(function(error){
+        mpsSummaryPdfLibraryPromise=null;
+        throw error;
+      });
+    }
+    return mpsSummaryPdfLibraryPromise;
+  }
+  $("downloadMpsSummaryPdf").onclick=async function(){
+    var button=this;
+    var notice=$("mpsSummaryNotice");
+    var paperSize=getMpsSummaryPdfPaperSize();
+    button.disabled=true;
+    notice.textContent="Preparing the MPS summary PDF...";
+    try{
+      var JsPDF=await loadMpsSummaryPdfLibrary();
+      var pdf=new JsPDF({orientation:"portrait",unit:"mm",format:paperSize.format,compress:true});
+      pdf.setProperties({title:"Summary of Mean Percentage Score Across All Subjects"});
+      renderMpsSummaryPdf(pdf,$("mpsSummaryReport"));
+      pdf.save(paperSize.fileName);
+      notice.textContent="MPS summary PDF downloaded.";
+    }catch(error){
+      notice.textContent=error.message||"The MPS summary PDF could not be downloaded.";
+    }finally{
+      button.disabled=false;
+    }
   };
   $("printMpsSummary").onclick=function(){
     document.body.classList.add("mps-summary-printing");
@@ -11764,11 +12002,13 @@
         });
       }
       if(calendarState.view==="year"){
+        calendarGrid.classList.remove("is-month-view");
         renderTeacherCalendarYear(holidaysByDate,schoolActivitiesByDate,tasksByDate);
         $("teacherCalendarPeriod").textContent=calendarPeriodLabel(range);
         return;
       }
       calendarGrid.classList.remove("teacher-calendar-grid--year");
+      calendarGrid.classList.toggle("is-month-view",calendarState.view==="month");
       calendarGrid.parentElement.querySelector(".teacher-calendar-weekdays").hidden=false;
       var days=calendarState.view==="month"?42:7;
       $("teacherCalendarPeriod").textContent=calendarPeriodLabel(range);
@@ -12501,6 +12741,13 @@
         ?manualControl.value.trim()
         :form.elements.lessonTopic.value;
     }
+    function updateTeacherScheduleLessonPreview(form){
+      var preview=form.parentNode
+        &&form.parentNode.querySelector(".teacher-schedule-lesson-preview");
+      if(!preview)return;
+      var topic=teacherScheduleTopicValue(form);
+      preview.textContent=topic?"Lesson/Topic: "+topic:"Lesson/topic not set";
+    }
     function setTeacherScheduleTopicManualMode(form,isManual,value){
       var control=form.elements.lessonTopic;
       var manualControl=form.elements.lessonTopicManual;
@@ -12513,6 +12760,7 @@
       }else{
         manualControl.value="";
       }
+      updateTeacherScheduleLessonPreview(form);
     }
     function resetTeacherScheduleFilteredSelect(control,placeholderText,existingValue,label){
       control.replaceChildren();
@@ -12794,6 +13042,12 @@
       var saved=calendarState.scheduleLessonDrafts[key]||calendarState.scheduleLessons[key]||{};
       var form=document.createElement("form");
       form.className="teacher-schedule-lesson-form";
+      var topicPreview=document.createElement("span");
+      topicPreview.className="teacher-schedule-lesson-preview";
+      topicPreview.textContent=saved.lessonTopic
+        ?"Lesson/Topic: "+saved.lessonTopic
+        :"Lesson/topic not set";
+      slot.appendChild(topicPreview);
       form.setAttribute("aria-label","Lesson details for "+block.subject);
       form.dataset.periodIndex=String(block.periodIndex);
       form.dataset.dayIndex=String(block.day);
@@ -12861,6 +13115,7 @@
       actions.append(saveButton,feedback);
       form.appendChild(actions);
       form.addEventListener("input",function(){
+        updateTeacherScheduleLessonPreview(form);
         calendarState.scheduleLessonDrafts[key]={
           week:form.elements.week.value,
           day:form.elements.day.value,
@@ -12996,6 +13251,7 @@
         saveLesson(false);
       };
       slot.appendChild(form);
+      updateTeacherScheduleLessonPreview(form);
       if(weekValue){
         loadTeacherScheduleCompetencies(form,weekValue,competencyStatus,false);
       }else{
@@ -13102,7 +13358,7 @@
       grid.classList.remove("is-empty");
       grid.style.gridTemplateColumns="84px repeat("+visibleDays+", minmax(220px, 1fr))";
       grid.style.gridTemplateRows="";
-      grid.style.gridAutoRows="minmax(184px, auto)";
+      grid.style.gridAutoRows="minmax(64px, auto)";
       var timeHeader=document.createElement("div");
       timeHeader.className="teacher-schedule-time-header";
       timeHeader.setAttribute("aria-hidden","true");
@@ -13157,8 +13413,8 @@
           var block=periodBlocks.find(function(entry){return entry.day===scheduleDay});
           var slot=document.createElement("div");
           slot.className="teacher-schedule-slot";
-          slot.style.gridRow=gridRow;
-          slot.style.gridColumn=String(scheduleDay+2);
+          slot.style.gridRow=gridRow+" / span 1";
+          slot.style.gridColumn=String(scheduleDay+2)+" / span 1";
           slot.setAttribute("role","gridcell");
           slot.setAttribute("data-schedule-period",String(period.index));
           slot.setAttribute("data-schedule-cell",period.index+"-"+scheduleDay);
@@ -13185,6 +13441,7 @@
             subjectTeacher.textContent=block.teacher+" · "+block.startLabel+" – "+block.endLabel;
             slot.append(subjectName,subjectMeta,subjectTeacher);
             renderTeacherScheduleLessonForm(slot,block,weekStart,dayNames);
+            enableTeacherScheduleLessonDetails(slot);
           }else{
             slot.setAttribute("aria-label","No scheduled class");
             slot.setAttribute("aria-hidden","true");
@@ -13206,6 +13463,35 @@
         return;
       }
       updateTeacherScheduleNowIndicator();
+    }
+    function enableTeacherScheduleLessonDetails(slot){
+      slot.tabIndex=0;
+      slot.setAttribute("aria-expanded","false");
+      slot.setAttribute("aria-label",slot.getAttribute("aria-label")
+        +". Press Enter or Space to show lesson details.");
+      slot.title="Click or press Enter to show lesson details";
+      slot.addEventListener("click",function(event){
+        if(event.target.closest(".teacher-schedule-lesson-form"))return;
+        toggleTeacherScheduleLessonDetails(slot);
+      });
+      slot.addEventListener("keydown",function(event){
+        if(event.target!==slot||(event.key!=="Enter"&&event.key!==" "))return;
+        event.preventDefault();
+        toggleTeacherScheduleLessonDetails(slot);
+      });
+    }
+    function toggleTeacherScheduleLessonDetails(slot){
+      var isExpanding=!slot.classList.contains("is-expanded");
+      var grid=slot.closest(".teacher-schedule-grid");
+      if(!grid)return;
+      grid.querySelectorAll(".teacher-schedule-subject.is-expanded").forEach(function(expandedSlot){
+        expandedSlot.classList.remove("is-expanded");
+        expandedSlot.setAttribute("aria-expanded","false");
+      });
+      if(isExpanding){
+        slot.classList.add("is-expanded");
+        slot.setAttribute("aria-expanded","true");
+      }
     }
     function calendarScheduleSubjectClass(subject){
       var normalized=String(subject||"").toLocaleLowerCase();
@@ -13310,8 +13596,7 @@
       var isSchedule=mode==="class-schedule";
       if(enteringSchedule)calendarState.currentDate=new Date();
       updateTeacherCalendarViewButtons();
-      $("teacherCalendarSchoolYearMode").setAttribute("aria-pressed",String(!isSchedule));
-      $("teacherCalendarClassScheduleMode").setAttribute("aria-pressed",String(isSchedule));
+      $("teacherCalendarMode").value=mode;
       $("teacherCalendarSchoolYearView").hidden=isSchedule;
       $("teacherClassScheduleView").hidden=!isSchedule;
       $("teacherCalendarCalendarControls").hidden=isSchedule;
@@ -13336,8 +13621,7 @@
       selectToolPanel("calendarPanel",false);
       setTeacherCalendarMode("class-schedule");
     };
-    $("teacherCalendarSchoolYearMode").onclick=function(){setTeacherCalendarMode("school-year")};
-    $("teacherCalendarClassScheduleMode").onclick=function(){setTeacherCalendarMode("class-schedule")};
+    $("teacherCalendarMode").onchange=function(){setTeacherCalendarMode(this.value)};
     $("teacherScheduleTerm").onchange=function(){
       calendarState.selectedScheduleTerm=this.value;
       Array.prototype.forEach.call(
@@ -15751,7 +16035,7 @@
     var savedGrade=rmaData.students.map(function(student){return student.assessments[period].gradeLevel})
       .find(function(gradeLevel){return rmaData.template.grades.some(function(grade){return grade.gradeLevel===gradeLevel})});
     if(savedGrade)rmaGradeLevel=savedGrade;
-    document.querySelectorAll(".rma-period-tab").forEach(function(tab){
+    document.querySelectorAll("#rmaPage .rma-period-tab").forEach(function(tab){
       tab.setAttribute("aria-selected",String(tab.dataset.period===period));
     });
     renderRmaReport();
@@ -15898,7 +16182,7 @@
       loadReadingProgress();
     }
   }
-  document.querySelectorAll(".rma-period-tab").forEach(function(tab){
+  document.querySelectorAll("#rmaPage .rma-period-tab").forEach(function(tab){
     tab.onclick=function(){setRmaPeriod(tab.dataset.period)};
   });
   $("rmaReportTab").onclick=function(){setRmaView("report")};

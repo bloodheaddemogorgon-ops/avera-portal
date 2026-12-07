@@ -1031,6 +1031,11 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .teacher-calendar-day.has-deped-day-indicators{padding-bottom:38px}
 .teacher-calendar-day:not(.is-today):hover{border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
 .teacher-calendar-day.is-outside-month{background:color-mix(in srgb,var(--soft) 55%,var(--card));color:var(--muted)}
+.teacher-calendar-grid.is-month-view .teacher-calendar-day:not(.is-outside-month):not(.is-today){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent)}
+.teacher-calendar-grid.is-month-view .teacher-calendar-day:not(.is-outside-month):not(.is-today) .teacher-calendar-date-number{background:color-mix(in srgb,var(--accent) 16%,var(--card))}
+.teacher-calendar-grid.is-month-view .teacher-calendar-day.is-outside-month{border-style:dashed;color:var(--muted)}
+.teacher-calendar-grid.is-month-view .teacher-calendar-day.is-outside-month:not(.is-holiday):not(.has-deped-activity){background:color-mix(in srgb,var(--soft) 76%,var(--card))}
+.teacher-calendar-grid.is-month-view .teacher-calendar-day.is-outside-month .teacher-calendar-date-number{background:transparent;color:color-mix(in srgb,var(--muted) 86%,var(--card));font-weight:700}
 .teacher-calendar-day.is-today{position:relative;z-index:1;border:2px solid var(--accent)}
 .teacher-calendar-day.is-holiday{background:color-mix(in srgb,#b91c1c 5%,var(--card))}
 .teacher-calendar-day.has-deped-activity{border-color:color-mix(in srgb,#0f766e 55%,var(--line))}
@@ -1078,9 +1083,9 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .teacher-calendar-dialog .tool-field textarea{min-height:90px}
 .teacher-calendar-dialog-error{margin:0;color:#b42318;font-size:.8rem}
 @media(max-width:720px){.teacher-calendar-heading{align-items:flex-start;flex-direction:column}.teacher-calendar-clock{text-align:left}.teacher-calendar-toolbar{align-items:flex-start;flex-direction:column}.teacher-calendar-navigation{width:100%;justify-content:space-between}.teacher-calendar-navigation h3{min-width:0}.teacher-calendar-grid-wrap{margin-right:-12px;padding-right:12px}.teacher-calendar-weekdays,.teacher-calendar-grid{min-width:720px}.teacher-calendar-day{min-height:112px;padding:6px}.teacher-calendar-view-controls{width:100%;justify-content:space-between}.teacher-calendar-term-list{grid-template-columns:1fr}}
-.teacher-calendar-mode-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(100%,520px);gap:5px;padding:5px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
-.teacher-calendar-mode-switch button{min-height:42px;margin:0;font-size:.84rem;font-weight:800}
-.teacher-calendar-mode-switch button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
+.teacher-calendar-mode-switch{width:min(100%,520px)}
+.teacher-calendar-mode-select{width:100%;min-height:44px;padding:10px 38px 10px 14px;border:1px solid var(--gd-border);border-radius:12px;background:var(--gd-surface);color:var(--gd-text-secondary);font:800 .84rem/1.3 var(--gd-font-display);cursor:pointer}
+.teacher-calendar-mode-select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .teacher-calendar-grid.teacher-calendar-grid--year{grid-template-columns:minmax(0,1fr);min-width:0}
 #teacherCalendarSchoolYearView{display:grid;gap:16px}
 #teacherCalendarSchoolYearView[hidden],#teacherClassScheduleView[hidden]{display:none}
@@ -1122,12 +1127,19 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .teacher-schedule-day-header{display:flex;min-height:34px;align-items:center;justify-content:center}
 .teacher-schedule-day-header.is-today{border-radius:7px;background:color-mix(in srgb,var(--accent) 10%,var(--card));color:var(--accent)}
 .teacher-schedule-time{position:sticky;left:0;z-index:2;display:flex;min-width:0;min-height:64px;flex-direction:column;justify-content:center;gap:3px;padding:8px 7px 8px 2px;background:var(--card);color:var(--muted);font-size:.72rem;font-variant-numeric:tabular-nums;text-align:right}
-.teacher-schedule-slot,.teacher-schedule-subject{position:relative;min-width:0;min-height:184px;border-radius:8px}
+.teacher-schedule-slot,.teacher-schedule-subject{position:relative;min-width:0;min-height:0;border-radius:8px}
 .teacher-schedule-slot{background:color-mix(in srgb,var(--soft) 55%,var(--card))}
 .teacher-schedule-slot.is-today{background:color-mix(in srgb,var(--accent) 4%,var(--card))}
 .teacher-schedule-subject{z-index:1;display:flex;min-width:0;flex-direction:column;justify-content:flex-start;gap:5px;overflow:hidden;padding:12px 13px;border:1px solid color-mix(in srgb,var(--schedule-accent) 16%,var(--line));border-left:3px solid var(--schedule-accent);background:var(--schedule-accent-soft);color:var(--schedule-accent-ink);line-height:1.4}
 .teacher-schedule-subject-name{overflow-wrap:anywhere;font-size:.86rem;font-weight:800}
 .teacher-schedule-subject-meta{overflow-wrap:anywhere;color:var(--muted);font-size:.74rem;line-height:1.45}
+.teacher-schedule-lesson-preview{color:var(--muted);font-size:.72rem;line-height:1.4;overflow-wrap:anywhere}
+.teacher-schedule-subject:not(.is-expanded){cursor:pointer}
+.teacher-schedule-subject:not(.is-expanded) .teacher-schedule-subject-meta,.teacher-schedule-subject:not(.is-expanded) .teacher-schedule-lesson-form{display:none}
+.teacher-schedule-subject.is-expanded .teacher-schedule-subject-meta{display:block}
+.teacher-schedule-subject.is-expanded .teacher-schedule-lesson-form{display:grid}
+.teacher-schedule-subject.is-expanded .teacher-schedule-lesson-preview{display:none}
+.teacher-schedule-subject.is-expanded{position:absolute;z-index:5;width:100%;align-self:start;overflow:visible;box-shadow:0 10px 24px rgba(15,23,42,.18)}
 .teacher-schedule-lesson-form{display:grid;min-width:0;gap:8px;margin-top:5px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--schedule-accent) 20%,var(--line))}
 .teacher-schedule-lesson-field{display:grid;min-width:0;gap:3px;color:var(--schedule-accent-ink);font-size:.7rem;font-weight:800}
 .teacher-schedule-lesson-field input,.teacher-schedule-lesson-field textarea,.teacher-schedule-lesson-field select{width:100%;min-width:0;min-height:34px;padding:6px 8px;border:1px solid color-mix(in srgb,var(--schedule-accent) 20%,var(--line));border-radius:6px;background:var(--card);color:var(--ink);font:500 .74rem/1.4 var(--gd-font-body);resize:vertical}
@@ -1187,7 +1199,7 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .teacher-schedule-year-lesson-meta,.teacher-schedule-year-lesson-details{color:var(--muted);overflow-wrap:anywhere}
 .teacher-schedule-year-lessons-empty{padding:10px;color:var(--muted);font-size:.78rem;text-align:center}
 @media(max-width:900px){.teacher-calendar-year{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:720px){.teacher-calendar-mode-switch{width:100%}.teacher-calendar-mode-switch button{padding:7px 8px;font-size:.76rem}.teacher-calendar-year{grid-template-columns:1fr}.teacher-calendar-year-month{max-width:420px}.teacher-class-schedule{padding:12px}.teacher-class-schedule-heading,.teacher-class-schedule-heading-main{align-items:flex-start;flex-direction:column}.teacher-schedule-status{max-width:none;text-align:left}.teacher-calendar-toolbar .teacher-calendar-view-controls{justify-content:flex-start}.teacher-calendar-view-controls[hidden]{display:none}.teacher-schedule-grid{min-width:900px}.teacher-schedule-grid.is-empty{min-width:0}.teacher-schedule-scroll{padding:10px}.teacher-schedule-time-header,.teacher-schedule-day-header{font-size:.64rem}.teacher-schedule-time{min-width:64px;font-size:.65rem}.teacher-schedule-subject{padding:7px}.teacher-schedule-subject-name{font-size:.74rem}.teacher-schedule-subject-meta{font-size:.62rem}.teacher-schedule-sync-heading,.teacher-schedule-year-lessons-heading{align-items:flex-start;flex-direction:column}.teacher-schedule-sync-item{grid-template-columns:minmax(0,1fr)}.teacher-schedule-sync-item-title,.teacher-schedule-sync-item-detail{grid-column:1}}
+@media(max-width:720px){.teacher-calendar-mode-switch{width:100%}.teacher-calendar-mode-select{font-size:.76rem}.teacher-calendar-year{grid-template-columns:1fr}.teacher-calendar-year-month{max-width:420px}.teacher-class-schedule{padding:12px}.teacher-class-schedule-heading,.teacher-class-schedule-heading-main{align-items:flex-start;flex-direction:column}.teacher-schedule-status{max-width:none;text-align:left}.teacher-calendar-toolbar .teacher-calendar-view-controls{justify-content:flex-start}.teacher-calendar-view-controls[hidden]{display:none}.teacher-schedule-grid{min-width:900px}.teacher-schedule-grid.is-empty{min-width:0}.teacher-schedule-scroll{padding:10px}.teacher-schedule-time-header,.teacher-schedule-day-header{font-size:.64rem}.teacher-schedule-time{min-width:64px;font-size:.65rem}.teacher-schedule-subject{padding:7px}.teacher-schedule-subject-name{font-size:.74rem}.teacher-schedule-subject-meta{font-size:.62rem}.teacher-schedule-sync-heading,.teacher-schedule-year-lessons-heading{align-items:flex-start;flex-direction:column}.teacher-schedule-sync-item{grid-template-columns:minmax(0,1fr)}.teacher-schedule-sync-item-title,.teacher-schedule-sync-item-detail{grid-column:1}}
 .tarpaulin-editor{display:grid;grid-template-columns:minmax(280px,var(--tarpaulin-controls-width,39%)) 18px minmax(0,1fr);align-items:start}
 .tarpaulin-editor.controls-collapsed{grid-template-columns:minmax(0,1fr)}
 .tarpaulin-editor.controls-collapsed .tarpaulin-controls-card,.tarpaulin-editor.controls-collapsed .tarpaulin-resize-handle{display:none}
@@ -2104,6 +2116,11 @@ body:not(.portal-active) .brand{
   box-shadow:0 24px 70px color-mix(in srgb,var(--ink) 9%,transparent);
   text-align:left;
 }
+body:not(.portal-active) .brand-heading{
+  display:flex;
+  align-items:center;
+  gap:20px;
+}
 body:not(.portal-active) .brand::after{
   position:absolute;
   right:clamp(8px,2vw,28px);
@@ -2172,8 +2189,8 @@ body:not(.portal-active) #authCard .auth-step-label{
   line-height:1.3;
 }
 body:not(.portal-active) #authCard .auth-mode-heading{margin:0 0 8px}
-body:not(.portal-active) #authCard .auth-mode-heading h2{margin:0;font-size:1.05rem;line-height:1.3}
-body:not(.portal-active) #authCard .auth-mode-heading p{margin:3px 0 0;color:var(--muted);font-size:.78rem}
+body:not(.portal-active) #authCard .auth-mode-heading h2{margin:0;font-size:1.4rem;line-height:1.3}
+body:not(.portal-active) #authCard .auth-mode-heading p{margin:5px 0 0;color:var(--muted);font-size:.88rem}
 body:not(.portal-active) #authCard .tab[aria-selected="true"]{
   border-bottom:2px solid var(--ds-accent);
   background:var(--ds-surface);
@@ -2302,12 +2319,26 @@ body:not(.portal-active) #authCard .err{color:var(--ds-danger)}
 .student-detail-group h3{margin:0 0 4px;color:var(--accent);font-size:.8rem;letter-spacing:.06em;text-transform:uppercase}
 .student-detail-group .details-grid{grid-template-columns:repeat(3,minmax(150px,1fr));min-width:0}
 .student-detail-group .detail-item dd{font-weight:600}
-.student-parent-link-controls{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-top:12px}
-.student-parent-link-controls .form-field{flex:1 1 260px;min-width:0;margin:0}
-.student-parent-link-controls .form-field label{margin:0 0 6px;font-size:.82rem}
-.student-parent-link-controls select{width:100%;min-height:44px;padding:8px 34px 8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
-.student-parent-link-controls .btn{width:auto;margin:0}
-.student-parent-link-help{margin:8px 0 0;color:var(--muted);font-size:.82rem}
+.student-absence-card h3{margin-bottom:14px}
+.student-absence-content{font-size:.875rem}
+.student-absence-content.error{color:var(--gd-danger)}
+.student-absence-overview{display:flex;align-items:center;gap:20px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--gd-surface)}
+.student-absence-metric{display:flex;align-items:baseline;gap:7px;flex-shrink:0;padding-right:20px;border-right:1px solid var(--line)}
+.student-absence-metric strong{color:var(--accent);font-size:1.75rem;line-height:1;font-variant-numeric:tabular-nums}
+.student-absence-metric span,.student-absence-period span{color:var(--muted);font-size:.8rem}
+.student-absence-period{display:grid;gap:2px;min-width:0}
+.student-absence-period strong{font-size:.82rem}
+.student-absence-filter{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;color:var(--muted)}
+.student-absence-filter select{width:auto;max-width:100%;min-height:38px;padding:7px 12px;font-size:.82rem;appearance:auto}
+.student-absence-list{display:grid;gap:8px;margin:12px 0 0;padding:0;list-style:none}
+.student-absence-list[hidden]{display:none}
+.student-absence-list li{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--gd-surface)}
+.student-absence-entry{min-width:0}
+.student-absence-entry time{font-weight:700}
+.student-absence-entry p{margin:3px 0 0;color:var(--muted);overflow-wrap:anywhere;white-space:pre-wrap}
+.student-absence-status{flex-shrink:0;padding:3px 9px;border-radius:999px;background:var(--soft);color:var(--accent);font-size:.72rem;font-weight:700}
+.student-absence-empty{margin:12px 0 0;color:var(--muted)}
+@media(max-width:500px){.student-absence-overview{align-items:flex-start;flex-direction:column;gap:10px}.student-absence-metric{padding-right:0;border-right:0}.student-absence-filter{align-items:stretch;flex-direction:column;gap:5px}.student-absence-filter select{width:100%}.student-absence-list li{flex-wrap:wrap}}
 @media(max-width:800px){.student-detail-group .details-grid{grid-template-columns:1fr 1fr}.student-detail-head{flex-wrap:wrap}}
 @media(max-width:700px){.student-identity .student-sub{display:block}.roster-toolbar{padding:10px 14px}}
 .empty-state{padding:46px 24px;color:var(--gd-text-muted);text-align:center}
@@ -2494,6 +2525,7 @@ body:not(.portal-active) #authCard .err{color:var(--ds-danger)}
 .mps-summary-totals strong{min-height:1.2em;font-size:.92rem}
 .mps-summary-formula{margin:10px 0 0;color:#344054;font-size:.72rem}
 @media(max-width:760px){
+  .mps-summary-toolbar{flex-wrap:wrap;align-items:center}
   .mps-toolbar{justify-content:stretch}
   .mps-toolbar .btn{flex:1}
   .mps-report{padding:18px}
@@ -2996,43 +3028,152 @@ body:not(.portal-active){
     radial-gradient(ellipse at 12% 16%,color-mix(in srgb,var(--accent) 17%,transparent),transparent 38%),
     radial-gradient(ellipse at 88% 84%,color-mix(in srgb,var(--gd-accent) 13%,transparent),transparent 36%),
     linear-gradient(135deg,var(--bg),color-mix(in srgb,var(--bg) 84%,var(--card)));
-  padding:32px 18px;
+  padding:clamp(20px,4vw,48px);
 }
 body:not(.portal-active)::before,
 body:not(.portal-active)::after{display:none}
 body:not(.portal-active) main{
-  width:min(100%,520px);
-  max-width:520px;
+  width:min(1120px,100%);
+  max-width:1120px;
 }
 body:not(.portal-active) main:has(#authCard:not([hidden])){
-  display:block;
-  width:min(100%,520px);
-  max-width:520px;
-  grid-template-columns:minmax(0,1fr);
-  gap:0;
-}
-body:not(.portal-active) main:has(#authCard:not([hidden]))>.brand{
-  display:none;
+  display:grid;
+  width:min(1120px,100%);
+  max-width:1120px;
+  grid-template-columns:minmax(0,1fr) minmax(340px,440px);
+  align-items:stretch;
+  gap:clamp(28px,5vw,68px);
 }
 body:not(.portal-active) .brand{
-  margin-bottom:18px;
+  position:relative;
+  display:flex;
+  max-width:none;
+  min-height:480px;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  overflow:hidden;
+  margin:0;
+  padding:clamp(32px,5vw,60px);
+  border:1px solid color-mix(in srgb,var(--accent) 18%,var(--line));
+  border-radius:30px;
+  background:
+    radial-gradient(ellipse at 100% 100%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 52%),
+    linear-gradient(145deg,color-mix(in srgb,var(--card) 96%,var(--soft)),color-mix(in srgb,var(--card) 82%,var(--bg)));
+  box-shadow:0 24px 70px color-mix(in srgb,var(--ink) 9%,transparent);
+  text-align:left;
+}
+body:not(.portal-active) .brand::after{
+  position:absolute;
+  right:-64px;
+  bottom:-172px;
+  width:340px;
+  aspect-ratio:1;
+  border:1px solid color-mix(in srgb,var(--accent) 20%,transparent);
+  border-radius:50%;
+  background:radial-gradient(circle,transparent 0 42%,color-mix(in srgb,var(--accent) 12%,transparent) 42.5% 43%,transparent 43.5% 60%,color-mix(in srgb,var(--accent) 17%,transparent) 60.5% 61%,transparent 61.5%);
+  content:"";
+  pointer-events:none;
 }
 body:not(.portal-active) .brand .mark{
-  width:56px;
-  height:56px;
-  border-radius:18px;
-  background:linear-gradient(135deg,#6366f1,#8b5cf6);
-  box-shadow:0 14px 34px rgba(99,102,241,.24);
+  flex:0 0 auto;
+  width:88px;
+  height:88px;
+  margin:0;
+  border-radius:24px;
+  box-shadow:0 16px 38px color-mix(in srgb,var(--gd-primary) 24%,transparent);
 }
 body:not(.portal-active) .brand h1{
-  margin-top:10px;
+  margin:0;
   font-family:"Inter",system-ui,sans-serif;
-  letter-spacing:-.035em;
+  font-size:clamp(2rem,4vw,2.7rem);
+  letter-spacing:-.045em;
+  line-height:1.12;
 }
-body:not(.portal-active) .brand-acronym,
+body:not(.portal-active) .brand #tagline{
+  max-width:400px;
+  margin:24px 0 0;
+  color:var(--muted);
+  font-size:.94rem;
+  line-height:1.55;
+}
+body:not(.portal-active) .brand-acronym{
+  display:flex;
+  width:100%;
+  max-width:430px;
+  flex-wrap:wrap;
+  gap:4px 10px;
+  margin:18px 0 0;
+  padding:16px 18px;
+  border:1px solid color-mix(in srgb,var(--gd-primary) 16%,var(--line));
+  border-left:3px solid var(--gd-primary);
+  border-radius:0 16px 16px 0;
+  background:color-mix(in srgb,var(--card) 76%,var(--gd-primary-soft));
+  color:var(--muted);
+  font-size:1rem;
+  line-height:1.65;
+}
+body:not(.portal-active) .brand-acronym b{
+  color:var(--gd-primary);
+  font-size:1.15em;
+  font-weight:800;
+}
+body:not(.portal-active) .brand-acronym .amp{color:var(--gd-accent-dark)}
+body:not(.portal-active) .brand .brand-version{
+  display:inline-flex;
+  width:max-content;
+  margin-top:auto;
+  padding:6px 11px;
+  border:1px solid color-mix(in srgb,var(--accent) 22%,var(--line));
+  border-radius:999px;
+  background:color-mix(in srgb,var(--accent) 8%,transparent);
+  color:var(--accent);
+  font-size:.72rem;
+  font-weight:800;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+}
 body:not(.portal-active) .gd-contact-section{
-  display:none;
+  display:grid;
+  width:min(100%,430px);
+  gap:8px;
+  margin:24px 0 0;
+  padding:14px;
+  border:1px solid color-mix(in srgb,var(--gd-primary) 15%,var(--line));
+  border-radius:16px;
+  background:color-mix(in srgb,var(--card) 78%,var(--gd-primary-soft));
 }
+body:not(.portal-active) .brand .gd-contact-desc{
+  margin:0;
+  color:var(--muted);
+  font-size:.76rem;
+  line-height:1.5;
+}
+body:not(.portal-active) .gd-contact-links{
+  display:grid;
+  width:100%;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:7px;
+}
+body:not(.portal-active) .gd-contact-item{
+  display:flex;
+  min-width:0;
+  min-height:38px;
+  align-items:center;
+  gap:8px;
+  padding:7px 9px;
+  border:1px solid color-mix(in srgb,var(--gd-primary) 10%,var(--line));
+  border-radius:10px;
+  background:color-mix(in srgb,var(--field) 62%,transparent);
+  color:var(--muted);
+  font-size:.7rem;
+  font-weight:700;
+  text-decoration:none;
+  overflow-wrap:anywhere;
+}
+body:not(.portal-active) .gd-contact-item:first-child{grid-column:1/-1}
+body:not(.portal-active) .gd-contact-item:hover{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+body:not(.portal-active) .gd-icon{flex:0 0 auto;color:var(--gd-primary);font-size:1rem;line-height:1}
 body:not(.portal-active) .card{
   width:100%;
   border:1px solid rgba(255,255,255,.78);
@@ -3042,16 +3183,19 @@ body:not(.portal-active) .card{
   padding:30px;
 }
 body:not(.portal-active) #authCard{
-  padding:8px;
-  border-radius:32px;
+  padding:clamp(24px,3vw,34px);
+  border:1px solid var(--line);
+  border-radius:24px;
+  background:var(--card);
+  box-shadow:var(--gd-shadow-lg);
 }
 body:not(.portal-active) #authCard::before{
-  border-radius:32px 32px 0 0;
+  border-radius:24px 24px 0 0;
 }
 body:not(.portal-active) #authCard #auth{
-  padding:clamp(16px,4vw,22px);
-  border-radius:24px;
-  background:color-mix(in srgb,var(--card) 84%,var(--soft));
+  padding:0;
+  border-radius:0;
+  background:transparent;
 }
 body:not(.portal-active) .card::before{
   content:none;
@@ -3131,6 +3275,37 @@ body:not(.portal-active) #submit{
   color:var(--ds-on-accent);
   box-shadow:none;
   font-family:var(--ds-font-body);
+}
+@media(max-width:860px){
+  body:not(.portal-active){place-items:start center;padding:22px 16px}
+  body:not(.portal-active) main:has(#authCard:not([hidden])){
+    width:min(560px,100%);
+    grid-template-columns:minmax(0,1fr);
+    gap:16px;
+  }
+  body:not(.portal-active) .brand{min-height:0;padding:28px;border-radius:24px}
+  body:not(.portal-active) .brand-heading{gap:16px}
+  body:not(.portal-active) .brand .mark{width:72px;height:72px;border-radius:20px}
+  body:not(.portal-active) .brand h1{font-size:2rem}
+  body:not(.portal-active) .brand-acronym{margin-top:14px;font-size:.92rem}
+  body:not(.portal-active) .gd-contact-section{margin-top:16px}
+  body:not(.portal-active) #authCard{padding:24px}
+}
+@media(max-width:620px){
+  body:not(.portal-active){padding:16px 12px}
+  body:not(.portal-active) main:has(#authCard:not([hidden])){gap:12px}
+  body:not(.portal-active) .brand{padding:22px 20px}
+  body:not(.portal-active) .brand-heading{gap:14px}
+  body:not(.portal-active) .brand .mark{width:60px;height:60px;border-radius:17px}
+  body:not(.portal-active) .brand h1{font-size:1.75rem}
+  body:not(.portal-active) .brand #tagline{margin-top:16px;font-size:.86rem}
+  body:not(.portal-active) .brand-acronym{gap:2px 7px;margin-top:12px;padding:13px;font-size:.82rem}
+  body:not(.portal-active) .gd-contact-section{margin-top:12px;padding:10px}
+  body:not(.portal-active) .gd-contact-links{gap:6px}
+  body:not(.portal-active) .gd-contact-item{min-height:34px;padding:6px 8px;font-size:.68rem}
+  body:not(.portal-active) .brand .brand-version{margin-top:14px}
+  body:not(.portal-active) #authCard{padding:20px;border-radius:22px}
+  body:not(.portal-active) #authCard::before{border-radius:22px 22px 0 0}
 }
 
 :root[data-theme="light"] .sidebar,
@@ -3305,8 +3480,6 @@ html[data-performance-mode="on"] body:not(.portal-active) .card{
 }
 @media(max-width:620px){
   body:not(.portal-active){padding:18px 12px}
-  body:not(.portal-active) .brand-acronym,
-  body:not(.portal-active) .gd-contact-section{display:none}
   body:not(.portal-active) .card{padding:22px 18px;border-radius:20px}
   :root[data-theme="light"] .topbar{min-height:64px;padding:0 12px}
   :root[data-theme="light"] .topbar-profile-label,

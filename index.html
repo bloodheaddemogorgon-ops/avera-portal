@@ -11,12 +11,14 @@
 <body>
 <main>
   <header class="brand">
-    <div class="mark has-logo"><img src="/icon.png" alt="GraceDesk app icon"></div>
-    <h1><span aria-label="GraceDesk">GraceDesk</span></h1>
+    <div class="brand-heading">
+      <div class="mark has-logo"><img src="/icon.png" alt="GraceDesk app icon"></div>
+      <h1><span aria-label="GraceDesk">GraceDesk</span></h1>
+    </div>
+    <p id="tagline">Welcome back. Sign in to your classroom.</p>
     <div class="brand-acronym" aria-label="Grade Records, Assessment and Classroom Essentials">
       <span><b>G</b>rade</span><span><b>R</b>ecords,</span><span><b>A</b>ssessment</span><span class="amp">&amp;</span><span><b>C</b>lassroom</span><span><b>E</b>ssentials</span>
     </div>
-    <span class="brand-version">__APP_VERSION__</span>
     <div class="gd-contact-section" aria-label="Contact information">
       <p class="gd-contact-desc">Reach out with any concerns, bug reports, or suggestions for future improvements.</p>
       <div class="gd-contact-links">
@@ -31,7 +33,7 @@
         </a>
       </div>
     </div>
-    <p id="tagline">Welcome back. Sign in to your classroom.</p>
+    <span class="brand-version">__APP_VERSION__</span>
   </header>
 
   <section class="card" id="authCard" aria-live="polite">
@@ -1044,7 +1046,7 @@
             </article>
           </section>
           <section id="assessmentMpsSummaryPage" aria-labelledby="assessmentMpsSummaryTitle" hidden>
-            <div class="mps-summary-toolbar"><button class="btn ghost" id="refreshMpsSummary" type="button">Refresh E-Class Data</button><button class="btn" id="printMpsSummary" type="button">Print Summary</button></div>
+            <div class="mps-summary-toolbar" aria-label="MPS summary actions"><button class="btn ghost" id="refreshMpsSummary" type="button">Refresh E-Class Data</button><button class="btn" id="downloadMpsSummaryPdf" type="button">Download PDF</button><button class="btn" id="printMpsSummary" type="button">Print Summary</button></div>
             <article class="data-card mps-summary-report" id="mpsSummaryReport">
               <h1 id="assessmentMpsSummaryTitle">SUMMARY OF MEAN PERCENTAGE SCORE (MPS) ACROSS ALL SUBJECTS</h1>
               <div class="mps-summary-meta" aria-label="Class and test details">
@@ -1852,11 +1854,11 @@
                   <p>Developer changes included in this version of GraceDesk.</p>
                 </div>
                 <div class="settings-card-body">
-                  <p class="developer-update-meta">Version 1.0.74</p>
+                  <p class="developer-update-meta">Version 1.0.75</p>
                   <ul class="developer-update-list">
-                    <li>Fixed Windows app updates by publishing the installer files and update metadata required by installed apps.</li>
-                    <li>Added clean export templates for SF8, E-Class, RMA, and class/teacher programs.</li>
-                    <li>Removed preset staff details and photos from program templates, and excluded local source documents from packaging.</li>
+                    <li>Added separate BOSY and EOSY nutritional measurements, saved assessment dates, and cycle-specific SF8 exports.</li>
+                    <li>Added school-year absence summaries to student details, with monthly filtering and saved reasons.</li>
+                    <li>Added an A4 PDF download for the MPS summary and refreshed portal navigation, sign-in, and report controls.</li>
                   </ul>
                 </div>
               </section>
@@ -2218,9 +2220,11 @@
                   </div>
                   <div class="teacher-calendar-clock" id="teacherCalendarClock"><span id="teacherCalendarClockTime">Loading time…</span><time id="teacherCalendarClockDate"></time></div>
                 </header>
-                <div class="teacher-calendar-mode-switch" role="group" aria-label="Calendar mode">
-                  <button class="btn ghost" id="teacherCalendarSchoolYearMode" type="button" aria-pressed="true" aria-controls="teacherCalendarSchoolYearView">School Year Calendar</button>
-                  <button class="btn ghost" id="teacherCalendarClassScheduleMode" type="button" aria-pressed="false" aria-controls="teacherClassScheduleView">Class Schedule</button>
+                <div class="teacher-calendar-mode-switch">
+                  <select class="teacher-calendar-mode-select" id="teacherCalendarMode" aria-label="Calendar mode" aria-controls="teacherCalendarSchoolYearView teacherClassScheduleView">
+                    <option value="school-year">School Year Calendar</option>
+                    <option value="class-schedule">Class Schedule</option>
+                  </select>
                 </div>
                 <section class="data-card teacher-calendar-toolbar" aria-label="Calendar controls">
                   <div class="teacher-calendar-navigation">

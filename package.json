@@ -1,6 +1,6 @@
 {
   "name": "grade5-class-portal",
-  "version": "1.0.74",
+  "version": "1.0.75",
   "private": true,
   "description": "Grade 5 Class Portal desktop application",
   "main": "desktop/main.js",
@@ -126,7 +126,10 @@
     "mac": {
       "icon": "icon.icns",
       "category": "public.app-category.education",
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "artifactName": "GraceDesk-${version}-${arch}.${ext}"
     },
     "nsis": {

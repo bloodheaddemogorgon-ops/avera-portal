@@ -23,6 +23,236 @@ async function close(server) {
   await new Promise((resolve) => server.close(resolve));
 }
 
+test("nutrition and RMA cycle tabs keep their own handlers and selection", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const nutritionSwitch = script.match(/function selectNutritionalCycle\(cycle,focusTab\)\{[\s\S]*?\n  \}/);
+  const rmaSwitch = script.match(/function setRmaPeriod\(period\)\{[\s\S]*?\n  \}/);
+  const nutritionHandlers = script.match(/\$\("nutritionalBosyTab"\)\.onclick=function\(\)\{selectNutritionalCycle\("BOSY",false\)\};\s*\$\("nutritionalEosyTab"\)\.onclick=function\(\)\{selectNutritionalCycle\("EOSY",false\)\};/);
+  const rmaHandlers = script.match(/document\.querySelectorAll\("[^"]*\.rma-period-tab"\)\.forEach\(function\(tab\)\{\s*tab\.onclick=function\(\)\{setRmaPeriod\(tab\.dataset\.period\)\};\s*\}\);/);
+  assert.ok(nutritionSwitch && rmaSwitch && nutritionHandlers && rmaHandlers);
+
+  function element(id, period) {
+    return {
+      id,
+      dataset: period ? { period } : {},
+      attributes: {},
+      setAttribute(name, value) { this.attributes[name] = value; },
+      focus() {},
+    };
+  }
+  const elements = Object.fromEntries([
+    "nutritionalBosyTab", "nutritionalEosyTab", "nutritionalAssessmentPanel",
+    "nutritionalMeasurementDateLabelText", "nutritionalRosterHeading",
+    "editNutritionalMeasurements", "rmaAssessmentDialog",
+  ].map((id) => [id, element(id)]));
+  elements.nutritionalRosterRows = { querySelectorAll: () => [] };
+  const rmaTabs = ["BOSY", "MOSY", "EOSY"].map((period) => element(`rma${period}`, period));
+  const dashboardTab = element("dashboardNutritionEosyTab");
+  const nutritionTabs = [elements.nutritionalBosyTab, elements.nutritionalEosyTab];
+  const allTabs = [...nutritionTabs, dashboardTab, ...rmaTabs];
+  const loadedCycles = [];
+  const context = {
+    $: (id) => elements[id],
+    document: {
+      querySelectorAll(selector) {
+        if (selector === ".rma-period-tab") return allTabs;
+        if (selector === "#rmaPage .rma-period-tab") return rmaTabs;
+        throw new Error(`Unexpected selector ${selector}`);
+      },
+    },
+    window: { confirm: () => true },
+    nutritionalAssessmentCycle: "BOSY",
+    nutritionalMeasurementsSaving: false,
+    nutritionalStatusExporting: false,
+    nutritionalAssessmentDateSaving: false,
+    hasNutritionalMeasurementsChanged: () => false,
+    toggleNutritionalMeasurementsEditing() {},
+    loadNutritionalStatusRoster() { loadedCycles.push(context.nutritionalAssessmentCycle); },
+    rmaData: { periods: ["BOSY", "MOSY", "EOSY"], students: [], template: { grades: [] } },
+    rmaPeriod: "BOSY",
+    rmaDirty: false,
+    renderRmaReport() {},
+    renderRmaEntry() {},
+  };
+  vm.runInNewContext(`${nutritionSwitch[0]}\n${rmaSwitch[0]}\n${nutritionHandlers[0]}\n${rmaHandlers[0]}`, context);
+
+  elements.nutritionalEosyTab.onclick();
+  assert.equal(context.nutritionalAssessmentCycle, "EOSY");
+  assert.deepEqual(loadedCycles, ["EOSY"]);
+  assert.equal(elements.nutritionalEosyTab.attributes["aria-selected"], "true");
+  assert.equal(elements.nutritionalRosterHeading.textContent, "EOSY students");
+  rmaTabs[1].onclick();
+  assert.equal(context.rmaPeriod, "MOSY");
+  assert.equal(rmaTabs[1].attributes["aria-selected"], "true");
+  assert.equal(elements.nutritionalEosyTab.attributes["aria-selected"], "true");
+  assert.equal(dashboardTab.attributes["aria-selected"], undefined);
+  elements.nutritionalBosyTab.onclick();
+  assert.equal(context.nutritionalAssessmentCycle, "BOSY");
+  assert.equal(rmaTabs[1].attributes["aria-selected"], "true");
+});
+
+test("nutrition dates follow the selected cycle across saves and overlapping roster loads", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const loader = script.match(/async function loadNutritionalStatusRoster\(\)\{[\s\S]*?\n  \}/);
+  assert.ok(loader);
+  const ids = [
+    "nutritionalMeasurementDate", "exportSF8", "editNutritionalMeasurements",
+    "saveNutritionalMeasurements", "nutritionalRosterNotice", "nutritionalRosterCount",
+    "nutritionalRosterTable", "nutritionalRosterEmpty", "nutritionalRosterRows",
+    "refreshNutritionalRoster",
+  ];
+  const elements = Object.fromEntries(ids.map((id) => [id, {
+    value: "", dataset: {}, classList: { add() {}, remove() {} },
+    replaceChildren() {}, querySelectorAll: () => [],
+  }]));
+  const storedDates = { BOSY: "2025-06-02", EOSY: "2026-03-20" };
+  const loads = [];
+  const saves = [];
+  const context = {
+    $: (id) => elements[id],
+    nutritionalStatusRosterRequestId: 0,
+    nutritionalAssessmentCycle: "BOSY",
+    nutritionalAssessmentDates: {},
+    nutritionalMeasurementsSaving: false,
+    nutritionalStatusExporting: false,
+    nutritionalAssessmentDateSaving: false,
+    localISODate: () => "2026-12-07",
+    filterStudentsForActiveSection: (students) => students,
+    updateNutritionalSaveButton() {},
+    api(url, options) {
+      if (url === "/api/students") {
+        return new Promise((resolve, reject) => loads.push({ resolve, reject }));
+      }
+      assert.equal(url, "/api/nutritional-status/assessment-date");
+      const payload = JSON.parse(options.body);
+      saves.push(payload);
+      storedDates[payload.cycle] = payload.measurementDate;
+      return Promise.resolve(payload);
+    },
+  };
+  vm.runInNewContext(loader[0], context);
+  const input = elements.nutritionalMeasurementDate;
+  const resolveLoad = (index) => loads[index].resolve({
+    students: [], nutritionalAssessmentDates: { ...storedDates },
+  });
+
+  const bosy = context.loadNutritionalStatusRoster();
+  assert.equal(input.disabled, true);
+  resolveLoad(0);
+  await bosy;
+  assert.equal(input.value, "2025-06-02");
+  input.value = "2025-06-03";
+  await input.onchange();
+  assert.deepEqual(saves[0], { cycle: "BOSY", measurementDate: "2025-06-03" });
+
+  context.nutritionalAssessmentCycle = "EOSY";
+  const eosy = context.loadNutritionalStatusRoster();
+  assert.equal(input.disabled, true);
+  assert.equal(input.value, "");
+  assert.equal(input.onchange, null);
+  resolveLoad(1);
+  await eosy;
+  assert.equal(input.value, "2026-03-20");
+  input.value = "2026-03-21";
+  await input.onchange();
+  assert.deepEqual(saves[1], { cycle: "EOSY", measurementDate: "2026-03-21" });
+  assert.deepEqual(storedDates, { BOSY: "2025-06-03", EOSY: "2026-03-21" });
+
+  const staleEosy = context.loadNutritionalStatusRoster();
+  context.nutritionalAssessmentCycle = "BOSY";
+  const latestBosy = context.loadNutritionalStatusRoster();
+  resolveLoad(3);
+  await latestBosy;
+  resolveLoad(2);
+  await staleEosy;
+  assert.equal(input.disabled, false);
+  assert.equal(input.value, "2025-06-03");
+  input.value = "2025-06-04";
+  await input.onchange();
+  assert.deepEqual(saves[2], { cycle: "BOSY", measurementDate: "2025-06-04" });
+  assert.equal(storedDates.EOSY, "2026-03-21");
+
+  context.nutritionalAssessmentCycle = "EOSY";
+  const failed = context.loadNutritionalStatusRoster();
+  loads[4].reject(new Error("Roster unavailable"));
+  await failed;
+  assert.equal(input.disabled, true);
+  assert.equal(input.value, "");
+  assert.equal(elements.nutritionalRosterNotice.textContent, "Roster unavailable");
+});
+
+test("student absence card filters saved dates and reasons by school-year month", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const loader = script.match(/async function loadStudentAbsences\(student,section\)\{[\s\S]*?\n  \}/);
+  assert.ok(loader);
+  function element() {
+    return {
+      children: [], textContent: "", value: "", classList: { add() {} },
+      setAttribute() {},
+      addEventListener(type, handler) { this[type] = handler; },
+      append(...children) { this.children.push(...children); },
+      appendChild(child) { this.children.push(child); },
+      replaceChildren() { this.children = []; this.textContent = ""; },
+    };
+  }
+  const result = {
+    studentId: "student-1",
+    firstDayOfSchool: "2025-06-02",
+    endOfSchoolYear: "2026-03-31",
+    absences: [
+      { date: "2026-03-02", status: "AbsentX", reason: "<script>unsafe</script>" },
+      { date: "2025-07-01", status: "Absent", reason: "" },
+    ],
+  };
+  let response = result;
+  const context = {
+    document: { createElement: element },
+    api: async (url) => {
+      assert.equal(url, "/api/students/student-1/attendance/absences");
+      if (response instanceof Error) throw response;
+      return response;
+    },
+  };
+  vm.runInNewContext(loader[0], context);
+  const section = element();
+  await context.loadStudentAbsences({ id: "student-1" }, section);
+  const content = section.children[1];
+  assert.equal(content.children[0].children[0].children[0].textContent, "2");
+  const select = content.children[1].children[1];
+  assert.equal(select.children[0].textContent, "All months");
+  assert.equal(select.children[1].value, "2025-06");
+  assert.equal(select.children.at(-1).value, "2026-03");
+  const list = content.children[2];
+  const entries = list.children;
+  assert.equal(entries[0].children[0].children[1].textContent, "<script>unsafe</script>");
+  assert.equal(entries[0].children[1].textContent, "Absent");
+  assert.equal(entries[1].children[0].children[1].textContent, "No reason provided");
+  assert.equal(entries[1].children[1].textContent, "Cutting class");
+  select.value = "2025-07";
+  select.change();
+  assert.equal(content.children[0].children[0].children[0].textContent, "1");
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0].children[1].textContent, "Cutting class");
+  select.value = "2026-01";
+  select.change();
+  assert.equal(content.children[0].children[0].children[0].textContent, "0");
+  assert.equal(list.hidden, true);
+  assert.equal(content.children[3].textContent, "No absences recorded for this month.");
+  select.value = "";
+  select.change();
+  assert.equal(list.children.length, 2);
+  assert.equal(content.children[0].children[0].children[0].textContent, "2");
+
+  response = { ...result, absences: [] };
+  const empty = element();
+  await context.loadStudentAbsences({ id: "student-1" }, empty);
+  assert.equal(empty.children[1].children[3].textContent, "No absences recorded for this school year.");
+  response = new Error("Dates required");
+  const failed = element();
+  await context.loadStudentAbsences({ id: "student-1" }, failed);
+  assert.equal(failed.children[1].textContent, "Unable to load absence summary: Dates required");
+});
+
 test("sidebar stays open after navigation and toggle controls its state", async () => {
   const [html, script, styles] = await Promise.all([
     fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
@@ -64,15 +294,21 @@ test("unauthenticated entry opens directly to the sign-in portal", async () => {
     fs.readFile(path.join(__dirname, "..", "assets", "portal.css"), "utf8"),
   ]);
   assert.doesNotMatch(html, /landingPage|landing-page|landing-cta/);
+  assert.match(html, /<img src="\/icon\.png" alt="GraceDesk app icon">/);
+  assert.match(html, /<div class="brand-heading">[\s\S]*?<div class="mark has-logo">[\s\S]*?<h1><span aria-label="GraceDesk">GraceDesk<\/span><\/h1>\s*<\/div>/);
+  assert.match(html, /class="brand-acronym" aria-label="Grade Records, Assessment and Classroom Essentials"/);
   assert.match(html, /<section class="card" id="authCard" aria-live="polite">/);
   assert.match(script, /\$\("authCard"\)\.hidden=false;/);
   assert.doesNotMatch(script, /landingPage|openSignIn|auth-form-active/);
   assert.match(styles, /body:not\(\.portal-active\)\{\s*align-items:center;\s*grid-template-columns:minmax\(0,1fr\);/);
   assert.match(styles, /body:not\(\.portal-active\)\{[\s\S]*?background:[\s\S]*?var\(--accent\)[\s\S]*?var\(--bg\)/);
   assert.doesNotMatch(styles, /:root\[data-theme="light"\] body\{/);
-  assert.match(styles, /body:not\(\.portal-active\) main:has\(#authCard:not\(\[hidden\]\)\)\{[\s\S]*?width:min\(100%,520px\)/);
-  assert.match(styles, /body:not\(\.portal-active\) #authCard\{\s*padding:8px;\s*border-radius:32px;/);
-  assert.match(styles, /body:not\(\.portal-active\) #authCard #auth\{\s*padding:clamp\(16px,4vw,22px\);\s*border-radius:24px;/);
+  assert.match(styles, /body:not\(\.portal-active\) main:has\(#authCard:not\(\[hidden\]\)\)\{\s*display:grid;\s*width:min\(1120px,100%\)/);
+  assert.doesNotMatch(styles, /body:not\(\.portal-active\) main:has\(#authCard:not\(\[hidden\]\)\)>\.brand\{\s*display:none/);
+  assert.doesNotMatch(styles, /body:not\(\.portal-active\) \.brand-acronym,\s*body:not\(\.portal-active\) \.gd-contact-section\{\s*display:none/);
+  assert.match(styles, /body:not\(\.portal-active\) #authCard\{\s*padding:clamp\(24px,3vw,34px\);\s*border:1px solid var\(--line\);\s*border-radius:24px;/);
+  assert.match(styles, /body:not\(\.portal-active\) #authCard #auth\{\s*padding:0;\s*border-radius:0;\s*background:transparent;/);
+  assert.doesNotMatch(styles, /body:not\(\.portal-active\) \.gd-contact-section\{display:none\}/);
 });
 
 test("teacher length of service updates from completed appointment years", async () => {
@@ -497,8 +733,12 @@ test("teacher calendar switches between school-year and weekly class schedule vi
   assert.match(script, /\$\("topbarClassScheduleToggle"\)\.hidden=accountType!=="teacher"/);
   assert.match(script, /\$\("topbarClassScheduleToggle"\)\.onclick=function\(\)\{[\s\S]*?showDashboardPage\("tools"\);[\s\S]*?selectToolPanel\("calendarPanel",false\);[\s\S]*?setTeacherCalendarMode\("class-schedule"\)/);
   assert.match(styles, /\.topbar-class-schedule-toggle\{display:grid/);
-  assert.match(html, /id="teacherCalendarSchoolYearMode"[^>]*>School Year Calendar/);
-  assert.match(html, /id="teacherCalendarClassScheduleMode"[^>]*>Class Schedule/);
+  assert.match(html, /id="teacherCalendarMode"[^>]*aria-label="Calendar mode"/);
+  assert.match(html, /<option value="school-year">School Year Calendar<\/option>/);
+  assert.match(html, /<option value="class-schedule">Class Schedule<\/option>/);
+  assert.doesNotMatch(html, /teacherCalendarSchoolYearMode|teacherCalendarClassScheduleMode/);
+  assert.match(script, /\$\("teacherCalendarMode"\)\.value=mode/);
+  assert.match(script, /\$\("teacherCalendarMode"\)\.onchange=function\(\)\{setTeacherCalendarMode\(this\.value\)\}/);
   assert.match(html, /id="teacherCalendarYearView"[^>]*>Year<\/button>/);
   assert.match(html, /id="teacherScheduleShowSaturday" type="checkbox"/);
   assert.match(html, /id="teacherSchedulePreviewWeek"[^>]*aria-controls="teacherScheduleYearLessons">Preview Year/);
@@ -550,6 +790,10 @@ test("teacher calendar switches between school-year and weekly class schedule vi
   assert.match(script, /calendarState\.mode==="class-schedule"&&calendarScheduleWeekOffset\(\)>=1\)return/);
   assert.match(script, /firstSchoolDate=calendarState\.schoolCalendar&&calendarState\.schoolCalendar\.firstDay/);
   assert.match(script, /function renderTeacherCalendarYear\(holidaysByDate,schoolActivitiesByDate,tasksByDate\)[\s\S]*?calendarState\.view="month"/);
+  assert.match(script, /calendarGrid\.classList\.remove\("is-month-view"\)/);
+  assert.match(script, /calendarGrid\.classList\.toggle\("is-month-view",calendarState\.view==="month"\)/);
+  assert.match(styles, /\.teacher-calendar-grid\.is-month-view \.teacher-calendar-day\.is-outside-month\{border-style:dashed;color:var\(--muted\)\}/);
+  assert.match(styles, /\.teacher-calendar-grid\.is-month-view \.teacher-calendar-day:not\(\.is-outside-month\):not\(\.is-today\)\{box-shadow:inset 0 0 0 1px/);
   assert.match(script, /function calendarTeacherScheduleBlocks\(profile\)[\s\S]*?profile\.classProgramSubjects[\s\S]*?gradeSection:[\s\S]*?room:/);
   assert.match(script, /\/\^flag\\s\+raising\(\?:\\s\+ceremony\)\?\$\/i/);
   assert.match(script, /schedulePeriods\.sort\(function\(left,right\)\{return left\.start-right\.start\}\)/);
@@ -557,7 +801,9 @@ test("teacher calendar switches between school-year and weekly class schedule vi
   assert.match(script, /overlapping class schedule conflict/);
   assert.match(styles, /\.teacher-schedule-time\{position:sticky;left:0/);
   assert.match(script, /grid\.style\.gridTemplateColumns="84px repeat\("\+visibleDays\+", minmax\(220px, 1fr\)\)"/);
-  assert.match(script, /grid\.style\.gridAutoRows="minmax\(184px, auto\)"/);
+  assert.match(script, /grid\.style\.gridAutoRows="minmax\(64px, auto\)"/);
+  assert.match(script, /slot\.style\.gridRow=gridRow\+" \/ span 1"/);
+  assert.match(script, /slot\.style\.gridColumn=String\(scheduleDay\+2\)\+" \/ span 1"/);
   assert.match(script, /createTeacherScheduleLessonField\(\s*form,"Week","week"/);
   assert.match(script, /createTeacherScheduleLessonField\(\s*form,"Day","day"/);
   assert.match(script, /form,"Week","week",weekValue,false,0,\{min:1,max:12\}/);
@@ -580,6 +826,12 @@ test("teacher calendar switches between school-year and weekly class schedule vi
   assert.match(script, /form,"Learning Competency","learningCompetency",value,"Choose learning competency"/);
   assert.match(script, /function createTeacherScheduleTopicField\(form,value\)/);
   assert.match(script, /createTeacherScheduleTopicField\(form,saved\.lessonTopic\|\|""\)/);
+  assert.match(script, /function updateTeacherScheduleLessonPreview\(form\)/);
+  assert.match(script, /slot\.setAttribute\("aria-expanded","false"\)/);
+  assert.match(script, /event\.key!=="Enter"&&event\.key!==" "/);
+  assert.match(script, /function enableTeacherScheduleLessonDetails\(slot\)/);
+  assert.match(script, /function toggleTeacherScheduleLessonDetails\(slot\)/);
+  assert.match(script, /grid\.querySelectorAll\("\.teacher-schedule-subject\.is-expanded"\)/);
   assert.match(script, /manualControl\.name="lessonTopicManual"/);
   assert.match(script, /function teacherScheduleTopicValue\(form\)/);
   assert.match(script, /setTeacherScheduleTopicManualMode\(form,topics\.length===0,existingTopic\)/);
@@ -599,6 +851,9 @@ test("teacher calendar switches between school-year and weekly class schedule vi
   assert.match(styles, /\.teacher-schedule-lesson-field input,\.teacher-schedule-lesson-field textarea/);
   assert.match(styles, /\.teacher-schedule-subject-name\{overflow-wrap:anywhere/);
   assert.match(styles, /\.teacher-schedule-subject-meta\{overflow-wrap:anywhere/);
+  assert.match(styles, /\.teacher-schedule-subject:not\(\.is-expanded\) \.teacher-schedule-subject-meta,\.teacher-schedule-subject:not\(\.is-expanded\) \.teacher-schedule-lesson-form\{display:none\}/);
+  assert.match(styles, /\.teacher-schedule-subject\.is-expanded \.teacher-schedule-lesson-form\{display:grid\}/);
+  assert.match(styles, /\.teacher-schedule-subject\.is-expanded\{position:absolute/);
   assert.match(styles, /\.teacher-schedule-subject\.s-math/);
   assert.match(styles, /\.teacher-schedule-break\{/);
   assert.match(styles, /\.teacher-schedule-now-marker/);
@@ -702,4 +957,22 @@ test("MAPEH MPS includes component subjects and combines saved group scores", as
   assert.match(summaryUpdate[0], /mapehGroupMps\["Music and Arts"\]/);
   assert.match(summaryUpdate[0], /mapehGroupMps\["PE and Health"\]/);
   assert.match(html, /MAPEH MPS = the average of Music and Arts MPS and PE and Health MPS/);
+});
+
+test("MPS summary PDF downloads in A4 size without a paper-size selector", async () => {
+  const [script, html] = await Promise.all([
+    fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
+  ]);
+  const paperSizeHelper = script.match(/function getMpsSummaryPdfPaperSize\(\)\{[\s\S]*?\n  \}/);
+  assert.ok(paperSizeHelper, "MPS PDF paper-size helper exists");
+  assert.doesNotMatch(html, /id="mpsSummaryPaperSize"/);
+  assert.match(html, /id="downloadMpsSummaryPdf"[^>]*>Download PDF<\/button>/);
+  assert.match(script, /renderMpsSummaryPdf\(pdf,\$\("mpsSummaryReport"\)\)/);
+
+  const getPaperSize = vm.runInNewContext(
+    `${paperSizeHelper[0]}; getMpsSummaryPdfPaperSize`,
+  );
+  assert.deepEqual(Array.from(getPaperSize().format), [210, 297]);
+  assert.equal(getPaperSize().fileName, "MPS-Summary-A4.pdf");
 });

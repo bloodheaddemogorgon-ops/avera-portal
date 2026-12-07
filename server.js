@@ -10536,13 +10536,14 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     });
   }
 
-  async function getAttendanceSummary(session) {
+  async function getAttendanceSummary(session, detailStudentId) {
     const schoolYear = await getAttendanceSchoolYear(session);
     const nonWorkingHolidays = await getNonWorkingHolidays(schoolYear.startDate, schoolYear.endDate);
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
       const { sheet: studentSheet, columns: studentColumns } = getStudentSheet(workbook);
-      const students = getOwnedStudents(studentSheet, studentColumns, session).map((student) => ({
+      const students = getOwnedStudents(studentSheet, studentColumns, session)
+        .filter((student) => !detailStudentId || student.id === detailStudentId).map((student) => ({
         id: student.id,
         name: student.name,
         gender: student.gender,
@@ -10550,6 +10551,8 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         absent: 0,
         months: {},
       }));
+      if (detailStudentId && !students.length) throw new HttpError(404, "Student not found.");
+      if (detailStudentId) students[0].absences = [];
       const studentsById = new Map(students.map((student) => [student.id, student]));
       const statusEvents = monthlyAttendanceStatusEvents(workbook, session, studentsById.keys());
       const noClassDates = new Set();
@@ -10583,6 +10586,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
             studentId,
             date,
             status: normalizeAttendanceStatus(row.getCell(columns.status).value),
+            ...(detailStudentId ? { reason: cellText(row.getCell(columns.reason).value).trim() } : {}),
           });
         }
       }
@@ -10605,6 +10609,11 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         } else if (isAbsentAttendanceStatus(record.status)) {
           student.absent += 1;
           monthSummary.absent += 1;
+          if (detailStudentId) student.absences.push({
+            date: record.date,
+            status: record.status,
+            reason: record.reason,
+          });
         }
         student.months[month] = monthSummary;
         if (presentCredit || isAbsentAttendanceStatus(record.status)) {
@@ -10616,6 +10625,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         for (const month of months) {
           if (!student.months[month]) student.months[month] = { present: 0, absent: 0 };
         }
+        if (detailStudentId) student.absences.sort((a, b) => b.date.localeCompare(a.date));
       }
       return {
         students,
@@ -13834,6 +13844,20 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       if (request.method === "GET" && url.pathname === "/api/attendance/summary") {
         const session = requireTeacherSession(request);
         sendJson(response, 200, await getAttendanceSummary(session));
+        return;
+      }
+
+      const studentAbsencesMatch = url.pathname.match(/^\/api\/students\/([^/]+)\/attendance\/absences$/);
+      if (request.method === "GET" && studentAbsencesMatch) {
+        const session = requireTeacherSession(request);
+        const studentId = decodeURIComponent(studentAbsencesMatch[1]);
+        const summary = await getAttendanceSummary(session, studentId);
+        sendJson(response, 200, {
+          studentId,
+          firstDayOfSchool: summary.firstDayOfSchool,
+          endOfSchoolYear: summary.endOfSchoolYear,
+          absences: summary.students[0].absences,
+        });
         return;
       }
 

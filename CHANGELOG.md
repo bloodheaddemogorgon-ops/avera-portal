@@ -1,5 +1,17 @@
 # GraceDesk Changelog
 
+## v1.0.75
+
+### Highlights
+- Added separate BOSY and EOSY nutritional measurements, saved assessment dates, and cycle-specific SF8 exports.
+- Added school-year absence summaries to student details, with monthly filtering and saved reasons.
+- Added an A4 PDF download for the MPS summary and refreshed portal navigation, sign-in, and report controls.
+
+### Reliability and stability
+- Added regression coverage for separate assessment cycles, attendance-summary ownership and date filtering, and responsive navigation.
+
+---
+
 ## v1.0.74
 
 ### Highlights

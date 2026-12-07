@@ -1811,9 +1811,9 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Fixed Windows app updates by publishing the installer files and update metadata required by installed apps.",
-      "Added clean export templates for SF8, E-Class, RMA, and class/teacher programs.",
-      "Removed preset staff details and photos from program templates, and excluded local source documents from packaging.",
+      "Added separate BOSY and EOSY nutritional measurements, saved assessment dates, and cycle-specific SF8 exports.",
+      "Added school-year absence summaries to student details, with monthly filtering and saved reasons.",
+      "Added an A4 PDF download for the MPS summary and refreshed portal navigation, sign-in, and report controls.",
     ],
   );
 });
@@ -4020,6 +4020,114 @@ async function createEmptyTestWorkbook(databasePath) {
   await workbook.xlsx.writeFile(databasePath);
 }
 
+test("student absence summary is school-year scoped and includes saved reasons", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "student-absences-"));
+  const migrationWorkbookPath = path.join(directory, "migration.xlsx");
+  await createEmptyTestWorkbook(migrationWorkbookPath);
+  const server = createServer({
+    databasePath: path.join(directory, "database.sqlite"),
+    migrationWorkbookPath,
+    calendarFetch: async () => ({ ok: true, json: async () => [] }),
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(async () => {
+    if (server.listening) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  async function register(email, room) {
+    const response = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Test Teacher", email, password: "secure-pass-123", role: "teacher", extra: room, grade: "Grade 5" }),
+    });
+    assert.equal(response.status, 201);
+    const cookie = response.headers.get("set-cookie").split(";")[0];
+    const profile = await fetch(`${baseUrl}/api/teacher/profile`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        name: "Test Teacher", email, classroomNumber: room, grade: "Grade 5",
+        section: "Mabini", sectionsHandled: ["Mabini"], schoolYear: "2026-2027",
+        firstDayOfSchool: "2026-10-01", endOfSchoolYear: "2027-03-31",
+      }),
+    });
+    assert.equal(profile.status, 200, await profile.clone().text());
+    return cookie;
+  }
+  const cookie = await register("absence.teacher@example.com", "Absence Room");
+  const otherCookie = await register("other.absence@example.com", "Other Room");
+  const students = [];
+  for (let index = 0; index < 2; index += 1) {
+    const response = await fetch(`${baseUrl}/api/students`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        firstName: `Learner${index}`, lastName: "Test", gender: "Female",
+        lrn: `12345678901${index}`, birthdate: "2016-01-15", section: "Mabini",
+      }),
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+    students.push((await response.json()).student);
+  }
+  for (const [date, status, reason] of [
+    ["2026-10-01", "AbsentX", ""],
+    ["2026-10-02", "Absent", "Medical appointment"],
+    ["2026-10-05", "Excused", "Excuse note"],
+  ]) {
+    const response = await fetch(`${baseUrl}/api/attendance`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ date, records: [
+        { studentId: students[0].id, status, reason },
+        { studentId: students[1].id, status: "Present" },
+      ] }),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+  }
+  const url = `${baseUrl}/api/students/${encodeURIComponent(students[0].id)}/attendance/absences`;
+  const response = await fetch(url, { headers: { Cookie: cookie } });
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.deepEqual(await response.json(), {
+    studentId: students[0].id,
+    firstDayOfSchool: "2026-10-01",
+    endOfSchoolYear: "2027-03-31",
+    absences: [
+      { date: "2026-10-02", status: "Absent", reason: "Medical appointment" },
+      { date: "2026-10-01", status: "AbsentX", reason: "" },
+    ],
+  });
+  const otherStudent = await fetch(
+    `${baseUrl}/api/students/${encodeURIComponent(students[1].id)}/attendance/absences`,
+    { headers: { Cookie: cookie } },
+  );
+  assert.deepEqual((await otherStudent.json()).absences, []);
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(url, { headers: { Cookie: otherCookie } })).status, 404);
+  const month = await (await fetch(`${baseUrl}/api/attendance/month?month=2026-10`, {
+    headers: { Cookie: cookie },
+  })).json();
+  const noClassIndex = month.dates.indexOf("2026-10-02");
+  assert.notEqual(noClassIndex, -1);
+  const noClassResponse = await fetch(`${baseUrl}/api/attendance/month`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({
+      month: "2026-10",
+      noClassDates: [...month.noClassDates, "2026-10-02"],
+      records: month.students.map((student) => ({
+        studentId: student.id,
+        attendance: student.attendance.map((value, index) => index === noClassIndex ? "" : value),
+        reasons: student.reasons.map((value, index) => index === noClassIndex ? "" : value),
+        remarks: student.remarks,
+      })),
+    }),
+  });
+  assert.equal(noClassResponse.status, 200, await noClassResponse.clone().text());
+  const afterNoClass = await (await fetch(url, { headers: { Cookie: cookie } })).json();
+  assert.deepEqual(afterNoClass.absences, [{ date: "2026-10-01", status: "AbsentX", reason: "" }]);
+});
+
 test("SF2 no-class export merges gender cells and round-trips the reason", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "sf2-no-class-export-"));
   const databasePath = path.join(directory, "database.sqlite");
@@ -4411,9 +4519,8 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.doesNotMatch(portalPage, /id="authAccountType"/);
   assert.match(portalPage, /var accountType=entryType==="parents"\?"parent":"teacher"/);
   assert.match(portalPage, /id="parentClassCodeWrap" hidden/);
-  assert.match(portalPage, /Parent access/);
-  assert.match(portalPage, /studentParentAccount/);
-  assert.match(portalPage, /\/api\/students\/"\+encodeURIComponent\(student\.id\)\+"\/parent/);
+  assert.doesNotMatch(portalPage, /Parent access|studentParentAccount|student-parent-link-controls|student-parent-link-help/);
+  assert.doesNotMatch(portalPage, /\/api\/students\/"\+encodeURIComponent\(student\.id\)\+"\/parent/);
   assert.doesNotMatch(portalPage, /id="extraWrap"|id="extraLabel"|id="extraHint"/);
   assert.match(portalPage, /role:role,[\s\S]*?extra:isParent\?classCode:undefined/);
   assert.match(portalPage, /querySelectorAll\("\.attendance-day-select"\)\)[\s\S]*?select\.value!==""/);
