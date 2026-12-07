@@ -843,9 +843,9 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .settings-card-body select{min-height:44px}
 .settings-card-body .field-hint{margin:var(--ds-space-2) 0 0}
 .settings-card-body .notice{margin:var(--ds-space-3) 0 0}
-.tools-selector{display:grid;max-width:360px;gap:6px;margin:0 0 18px;padding:0 0 10px;border-bottom:1px solid var(--line)}
-.tools-selector label{color:var(--muted);font-size:.82rem;font-weight:700}
-.tools-selector select{width:100%;min-height:40px;padding:9px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:.82rem;font-weight:700}
+.tools-selector{display:grid;max-width:360px;gap:var(--ds-space-2);margin:0 0 var(--ds-space-4);padding:0 0 var(--ds-space-3);border-bottom:1px solid var(--ds-border)}
+.tools-selector label{color:var(--ds-muted);font-size:var(--ds-type-sm);font-weight:600}
+.tools-selector select{width:100%;min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit;font-size:var(--ds-type-sm)}
 .tools-panel{min-width:0}
 .lesson-plan-workspace{--ink:#202a38;--muted:#667085;--line:#d8dee8;--field:#fff;--card:#fff;display:grid;min-width:0;width:min(100%,960px);gap:18px;margin:0 auto;padding:clamp(20px,4vw,44px);border:1px solid #d6dce5;border-radius:8px;background:#fff;color:#202a38;box-shadow:0 12px 34px rgba(15,23,42,.14)}
 .lesson-plan-heading{padding:0 0 16px;border-bottom:2px solid #273444;text-align:center}
@@ -1194,31 +1194,33 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .tarpaulin-resize-handle:hover span,.tarpaulin-resize-handle:focus-visible span{background:color-mix(in srgb,var(--accent) 18%,var(--soft));color:var(--accent)}
 .tarpaulin-resize-handle:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 body.tarpaulin-resizing,body.tarpaulin-resizing *{cursor:col-resize!important;user-select:none!important}
-.tool-controls{display:grid;gap:14px}
+.tool-controls{display:grid;gap:var(--ds-space-4)}
 .tool-field{min-width:0}
-.tool-field label{margin:0 0 6px;font-size:.8rem}
-.tool-field input,.tool-field textarea,.tool-field select{width:100%;min-height:44px;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit;font-size:.88rem}
+.tool-field label{margin:0 0 var(--ds-space-2);color:var(--ds-text);font-size:var(--ds-type-sm);font-weight:600}
+.tool-field input,.tool-field textarea,.tool-field select{width:100%;min-height:44px;margin:0;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit;font-size:var(--ds-type-sm)}
 .tool-field textarea{min-height:110px;resize:vertical}
-.tool-actions{display:flex;flex-wrap:wrap;gap:9px}
-.tool-actions .btn{width:auto;min-width:130px;margin:0;padding:10px 14px;font-size:.86rem}
-.tool-actions #downloadTarpaulinPdf{min-width:168px;min-height:48px;padding:11px 18px;border:1px solid var(--accent);border-radius:999px;background:var(--accent);color:var(--accent-ink);font-size:.9rem;font-weight:800;box-shadow:0 5px 14px color-mix(in srgb,var(--accent) 28%,transparent);transition:transform .15s,box-shadow .15s,filter .15s}
-.tool-actions #downloadTarpaulinPdf:hover{filter:brightness(.92);box-shadow:0 7px 18px color-mix(in srgb,var(--accent) 36%,transparent);transform:translateY(-1px)}
-.tool-actions #downloadTarpaulinPdf:active{transform:translateY(0)}
-.tool-actions #downloadTarpaulinPdf:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.tool-actions{display:flex;flex-wrap:wrap;gap:var(--ds-space-2)}
+.tool-actions .btn{width:auto;min-width:130px;margin:0;padding:var(--ds-space-2) var(--ds-space-3);font-size:var(--ds-type-sm)}
+.tool-actions #downloadTarpaulinPdf{min-width:168px;min-height:44px;border:1px solid var(--ds-accent);border-radius:var(--ds-radius-control);background:var(--ds-accent);color:var(--ds-on-accent);font-weight:700}
+.tool-actions #downloadTarpaulinPdf:hover:not(:disabled){border-color:var(--ds-on-accent);box-shadow:0 0 0 2px var(--ds-accent)}
+.tool-actions #downloadTarpaulinPdf:focus-visible{outline:2px solid var(--ds-accent);outline-offset:3px}
 .tarpaulin-controls-card{overflow:hidden}
-.tarpaulin-editor-heading{padding:18px 20px 15px;border-bottom:1px solid var(--line);background:linear-gradient(135deg,color-mix(in srgb,var(--soft) 54%,var(--card)),var(--card) 74%)}
-.tarpaulin-editor-heading h2{margin:0;font-size:1rem}
-.tarpaulin-editor-heading p{margin:4px 0 0;color:var(--muted);font-size:.78rem}
-.tarpaulin-control-section{display:grid;gap:12px;padding:0 0 15px;border-bottom:1px solid var(--line)}
+.tarpaulin-editor-heading{padding:var(--ds-space-4) var(--ds-space-6);border-bottom:1px solid var(--ds-border);background:var(--ds-surface)}
+.tarpaulin-editor-heading h2{margin:0;font-size:var(--ds-type-base)}
+.tarpaulin-editor-heading p{margin:var(--ds-space-1) 0 0;color:var(--ds-muted);font-size:var(--ds-type-sm)}
+.tarpaulin-control-section{display:grid;gap:var(--ds-space-3);padding:0 0 var(--ds-space-4);border-bottom:1px solid var(--ds-border)}
 .tarpaulin-control-section:last-child{padding-bottom:0;border-bottom:0}
-.tarpaulin-control-section h3{margin:0;font-size:.76rem;letter-spacing:.045em;text-transform:uppercase}
+.tarpaulin-control-section h3{margin:0;font-size:var(--ds-type-sm)}
 .tarpaulin-image-actions{display:flex;flex-wrap:wrap;gap:8px}
-.tarpaulin-upload-button{display:inline-flex;min-height:44px;align-items:center;justify-content:center;gap:8px;margin:0;padding:10px 14px;border:1px solid color-mix(in srgb,var(--accent) 38%,var(--line));border-radius:11px;background:var(--soft);color:var(--accent);font:inherit;font-size:.82rem;font-weight:800;cursor:pointer}
-.tarpaulin-upload-button:hover{border-color:var(--accent);filter:brightness(.98)}
-.tarpaulin-image-name{min-width:0;align-self:center;overflow:hidden;color:var(--muted);font-size:.74rem;text-overflow:ellipsis;white-space:nowrap}
-.tarpaulin-remove-image{width:auto;min-height:34px;margin:0;padding:6px 9px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);font:inherit;font-size:.72rem;font-weight:700;cursor:pointer}
-.tarpaulin-notice{margin:0;color:var(--muted);font-size:.74rem}
-.tarpaulin-notice.error{color:var(--err);font-weight:700}
+.tarpaulin-upload-button{display:inline-flex;min-height:44px;align-items:center;justify-content:center;gap:var(--ds-space-2);margin:0;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit;font-size:var(--ds-type-sm);font-weight:600;cursor:pointer}
+.tarpaulin-upload-button:hover:not(:disabled){border-color:var(--ds-accent);color:var(--ds-accent)}
+.tarpaulin-upload-button:active:not(:disabled),.tarpaulin-remove-image:active:not(:disabled){transform:translateY(1px)}
+.tarpaulin-upload-button:disabled,.tarpaulin-remove-image:disabled{opacity:.58;cursor:not-allowed}
+.tarpaulin-image-name{min-width:0;align-self:center;overflow:hidden;color:var(--ds-muted);font-size:var(--ds-type-xs);text-overflow:ellipsis;white-space:nowrap}
+.tarpaulin-remove-image{width:auto;min-height:44px;margin:0;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit;font-size:var(--ds-type-sm);font-weight:600;cursor:pointer}
+.tarpaulin-remove-image:hover:not(:disabled){border-color:var(--ds-accent);color:var(--ds-accent)}
+.tarpaulin-notice{margin:0;color:var(--ds-muted);font-size:var(--ds-type-sm)}
+.tarpaulin-notice.error{color:var(--ds-danger);font-weight:700}
 .tarpaulin-dimensions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 92px;gap:9px;align-items:end}
 .tarpaulin-sheet-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .tarpaulin-sheet-grid[hidden]{display:none}
