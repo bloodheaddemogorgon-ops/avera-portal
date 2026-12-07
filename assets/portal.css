@@ -1802,35 +1802,33 @@ input.nutritional-measurement-input{width:120px;min-height:38px;padding:var(--ds
 .details-grid{display:grid;grid-template-columns:repeat(2,minmax(150px,1fr));gap:10px 20px;min-width:320px;padding:14px 0 4px}
 .detail-item dt{color:var(--muted);font-size:.74rem}
 .detail-item dd{margin:2px 0 0;overflow-wrap:anywhere}
-.grade-controls{display:grid;grid-template-columns:minmax(150px,.65fr) minmax(280px,1.35fr) auto;align-items:end;gap:14px;margin-bottom:20px;padding:18px;border:1px solid color-mix(in srgb,var(--accent) 22%,var(--line));border-radius:18px;background:linear-gradient(135deg,color-mix(in srgb,var(--soft) 58%,var(--card)),var(--card) 72%);box-shadow:0 5px 18px color-mix(in srgb,var(--ink) 5%,transparent)}
+.grade-controls{display:grid;grid-template-columns:minmax(0,.65fr) minmax(0,1.35fr) auto;align-items:end;gap:var(--ds-space-4);margin-bottom:var(--ds-space-6);padding:var(--ds-space-4);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface)}
 .grade-controls .form-field{min-width:0;margin:0}
 .grade-controls .grade-student-field{min-width:0}
-.grade-controls .form-field label{margin:0 0 7px;font-size:.78rem;font-weight:700;letter-spacing:.035em;text-transform:uppercase}
-.grade-controls .form-field select{width:100%;min-height:46px;padding:9px 36px 9px 12px;border:1px solid var(--line);border-radius:11px;background:var(--card);color:var(--ink);font:inherit}
-.grade-report-actions{display:flex;align-items:flex-end;gap:8px}
-.grade-report-actions .btn{display:inline-flex;width:auto;min-width:130px;min-height:46px;align-items:center;justify-content:center;gap:8px;margin:0;padding:10px 13px;border-radius:11px;font-size:.82rem;font-weight:700;white-space:nowrap}
-.grade-report-actions .btn.primary{background:var(--accent);color:var(--accent-ink);box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 24%,transparent)}
-.grade-report-actions .btn.primary:hover:not(:disabled){filter:brightness(1.08);box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 32%,transparent)}
-.grade-report-actions .btn:disabled{box-shadow:none}
+.grade-controls .form-field label{margin:0 0 var(--ds-space-2);color:var(--ds-muted);font-size:var(--ds-type-sm);font-weight:600}
+.grade-controls .form-field select{width:100%;min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit}
+.grade-report-actions{display:flex;align-items:flex-end;gap:var(--ds-space-2)}
+.grade-report-actions .btn{display:inline-flex;width:auto;min-width:130px;min-height:44px;align-items:center;justify-content:center;gap:var(--ds-space-2);margin:0;padding:var(--ds-space-2) var(--ds-space-3);font-size:var(--ds-type-sm);white-space:nowrap}
 .grade-report-icon{width:18px;height:18px;flex:none}
-.grade-lock-control{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--soft)}
-.grade-lock-control[data-locked="true"]{border-color:color-mix(in srgb,var(--err) 48%,var(--line));background:color-mix(in srgb,var(--err) 9%,var(--card))}
-.grade-lock-control[data-locked="false"]{border-color:color-mix(in srgb,var(--accent) 38%,var(--line));background:color-mix(in srgb,var(--accent) 8%,var(--card))}
-.grade-lock-summary{display:flex;min-width:0;align-items:center;gap:12px}
-.grade-lock-icon{display:grid;width:40px;height:40px;flex:none;place-items:center;border-radius:12px;background:color-mix(in srgb,var(--accent) 14%,var(--card));color:var(--accent)}
+.grade-lock-control{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:var(--ds-space-4);padding:var(--ds-space-3) var(--ds-space-4);border:1px solid var(--ds-border);border-radius:var(--ds-radius-control);background:var(--ds-surface)}
+.grade-lock-control[data-locked="true"]{border-color:var(--ds-danger)}
+.grade-lock-control[data-locked="false"]{border-color:var(--ds-accent)}
+.grade-lock-summary{display:flex;min-width:0;align-items:center;gap:var(--ds-space-3)}
+.grade-lock-icon{display:grid;width:40px;height:40px;flex:none;place-items:center;border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-accent)}
 .grade-lock-icon svg{width:21px;height:21px}
 .grade-lock-icon-locked,.grade-lock-icon-unlocked{display:none}
 .grade-lock-control:not([data-locked="true"]):not([data-locked="false"]) .grade-lock-icon::after{content:"?";font-size:1.15rem;font-weight:800}
-.grade-lock-control[data-locked="true"] .grade-lock-icon{background:color-mix(in srgb,var(--err) 15%,var(--card));color:var(--err)}
+.grade-lock-control[data-locked="true"] .grade-lock-icon{color:var(--ds-danger)}
 .grade-lock-control[data-locked="true"] .grade-lock-icon-locked{display:block}
 .grade-lock-control[data-locked="false"] .grade-lock-icon-unlocked{display:block}
-.grade-lock-copy{display:grid;min-width:0;gap:3px}
-.grade-lock-badge{width:max-content;padding:3px 8px;border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line));border-radius:999px;background:color-mix(in srgb,var(--accent) 11%,var(--card));color:var(--accent);font-size:.68rem;font-weight:800;letter-spacing:.06em}
-.grade-lock-control[data-locked="true"] .grade-lock-badge{border-color:color-mix(in srgb,var(--err) 38%,var(--line));background:color-mix(in srgb,var(--err) 13%,var(--card));color:var(--err)}
-.grade-lock-status{color:var(--muted);font-size:.82rem;line-height:1.45}
-.grade-lock-control[data-locked="true"] .grade-lock-status{color:var(--err);font-weight:700}
-.grade-lock-control[data-locked="true"] #editGrades{border-color:var(--err);background:var(--err);color:var(--card);font-weight:700}
-.grade-lock-control[data-locked="false"] #editGrades{border-color:color-mix(in srgb,var(--accent) 42%,var(--line));color:var(--accent);font-weight:700}
+.grade-lock-copy{display:grid;min-width:0;gap:var(--ds-space-1)}
+.grade-lock-badge{width:max-content;color:var(--ds-accent);font-size:var(--ds-type-xs);font-weight:700}
+.grade-lock-control[data-locked="true"] .grade-lock-badge{color:var(--ds-danger)}
+.grade-lock-status{color:var(--ds-muted);font-size:var(--ds-type-sm);line-height:var(--ds-leading-body)}
+.grade-lock-control[data-locked="true"] .grade-lock-status{color:var(--ds-danger);font-weight:700}
+.grade-lock-control[data-locked="true"] #editGrades{border-color:var(--ds-danger);color:var(--ds-danger);font-weight:700}
+.grade-lock-control[data-locked="false"] #editGrades{border-color:var(--ds-accent);color:var(--ds-accent);font-weight:700}
+.grade-lock-control #editGrades:hover:not(:disabled){text-decoration:underline;text-underline-offset:2px}
 .grade-card{padding:0}
 .grade-card-header{padding:20px 22px 16px;border-bottom:1px solid var(--line)}
 .grade-card-header h2{margin:0;font-size:1.08rem}
@@ -2017,7 +2015,7 @@ body.portal-active .brand,body.portal-active #authCard{display:none}
   .grade-controls{grid-template-columns:minmax(0,1fr);padding:14px}
   .grade-controls .grade-student-field,.grade-report-actions{grid-column:auto}
   .grade-report-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  .grade-report-actions .btn{min-width:0;padding:9px 7px;font-size:.76rem}
+  .grade-report-actions .btn{min-width:0;padding:9px 7px;font-size:.76rem;white-space:normal}
   .grade-lock-control{align-items:stretch;flex-direction:column}
   .grade-lock-control #editGrades{width:100%}
   .grade-subject-groups{padding:13px 13px 0}
