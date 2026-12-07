@@ -667,7 +667,7 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .reading-tab-group h2{margin:0 0 10px;color:var(--ink);font-size:.82rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
 .reading-tab-options{display:flex;flex-wrap:wrap;gap:8px}
 .reading-subtab{flex:1 1 145px;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit;font-size:.9rem;font-weight:600;line-height:1.35;text-align:left;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
-.reading-subtab:hover{border-color:var(--accent);color:var(--ink)}
+.reading-subtab:hover:not(:disabled){border-color:var(--accent);color:var(--ink)}
 .reading-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}
 .reading-metric{padding:18px 20px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
 .reading-metric span{display:block;color:var(--ink);font-size:.88rem;font-weight:600}
@@ -1573,7 +1573,7 @@ input.nutritional-measurement-input{width:120px;min-height:38px;padding:var(--ds
 .nutritional-save-footer .nutritional-export-button{width:auto;margin:0;padding:var(--ds-space-2) var(--ds-space-3);white-space:nowrap}
 .philiri-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--field)}
 .philiri-tab{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 13px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-size:.86rem;font-weight:700;line-height:1.35;cursor:pointer;transition:background .18s,color .18s,border-color .18s,box-shadow .18s,transform .18s}
-.philiri-tab:hover:not([aria-selected="true"]){border-color:color-mix(in srgb,var(--accent) 24%,var(--line));background:var(--soft);color:var(--accent)}
+.philiri-tab:hover:not([aria-selected="true"]):not(:disabled){border-color:color-mix(in srgb,var(--accent) 24%,var(--line));background:var(--soft);color:var(--accent)}
 .philiri-tab[aria-selected="true"]{border-color:var(--accent);background:var(--accent);color:var(--accent-ink);box-shadow:0 3px 9px color-mix(in srgb,var(--accent) 24%,transparent)}
 .philiri-tab:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .philiri-score-input{width:96px;min-height:36px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--field);color:var(--ink);font:inherit;font-size:.85rem}
@@ -1727,12 +1727,14 @@ input.nutritional-measurement-input{width:120px;min-height:38px;padding:var(--ds
 .rma-period-tabs,.rma-view-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
 .rma-period-tab,.rma-view-tab{min-height:42px;padding:9px 14px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--muted);font:inherit;font-weight:600;cursor:pointer}
 .rma-period-tab[aria-selected="true"],.rma-view-tab[aria-selected="true"]{border-color:var(--accent);background:var(--soft);color:var(--accent)}
-.tabs,.attendance-tabs,.philiri-tabs,.reading-tab-options,.rma-period-tabs,.rma-view-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--field)}
-.tab,.attendance-tab,.philiri-tab,.reading-subtab,.rma-period-tab,.rma-view-tab{display:inline-flex;flex:0 1 auto;align-items:center;justify-content:center;min-height:40px;padding:8px 13px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-size:.86rem;font-weight:700;line-height:1.35;text-align:center;cursor:pointer;transition:background .18s,color .18s,border-color .18s,box-shadow .18s,transform .18s}
+.tabs,.attendance-tabs,.philiri-tabs,.reading-tab-options,.rma-period-tabs,.rma-view-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ds-space-2);padding:var(--ds-space-1);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-bg)}
+.tab,.attendance-tab,.philiri-tab,.reading-subtab,.rma-period-tab,.rma-view-tab{display:inline-flex;flex:0 1 auto;align-items:center;justify-content:center;min-height:40px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid transparent;border-radius:var(--ds-radius-control);background:transparent;color:var(--ds-muted);font:inherit;font-size:var(--ds-type-sm);font-weight:600;line-height:1.35;text-align:center;cursor:pointer;transition:background .18s,color .18s,border-color .18s,transform .18s}
 .reading-subtab{flex:1 1 145px}
-.tab:hover:not([aria-selected="true"]),.attendance-tab:hover:not([aria-selected="true"]),.philiri-tab:hover:not([aria-selected="true"]),.reading-subtab:hover:not([aria-selected="true"]),.rma-period-tab:hover:not([aria-selected="true"]),.rma-view-tab:hover:not([aria-selected="true"]){border-color:color-mix(in srgb,var(--accent) 24%,var(--line));background:var(--soft);color:var(--accent)}
-.tab[aria-selected="true"],.attendance-tab[aria-selected="true"],.philiri-tab[aria-selected="true"],.reading-subtab[aria-selected="true"],.rma-period-tab[aria-selected="true"],.rma-view-tab[aria-selected="true"]{border-color:var(--accent);background:var(--accent);color:var(--accent-ink);box-shadow:0 3px 9px color-mix(in srgb,var(--accent) 24%,transparent)}
-.tab:focus-visible,.attendance-tab:focus-visible,.philiri-tab:focus-visible,.reading-subtab:focus-visible,.rma-period-tab:focus-visible,.rma-view-tab:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.tab:hover:not([aria-selected="true"]):not(:disabled),.attendance-tab:hover:not([aria-selected="true"]):not(:disabled),.philiri-tab:hover:not([aria-selected="true"]):not(:disabled),.reading-subtab:hover:not([aria-selected="true"]):not(:disabled),.rma-period-tab:hover:not([aria-selected="true"]):not(:disabled),.rma-view-tab:hover:not([aria-selected="true"]):not(:disabled){border-color:var(--ds-muted);background:var(--ds-surface);color:var(--ds-text)}
+.tab[aria-selected="true"],.attendance-tab[aria-selected="true"],.philiri-tab[aria-selected="true"],.reading-subtab[aria-selected="true"],.rma-period-tab[aria-selected="true"],.rma-view-tab[aria-selected="true"]{border-color:var(--ds-accent);background:var(--ds-accent);color:var(--ds-on-accent);box-shadow:none}
+.tab:focus-visible,.attendance-tab:focus-visible,.philiri-tab:focus-visible,.reading-subtab:focus-visible,.rma-period-tab:focus-visible,.rma-view-tab:focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
+.tab:active:not(:disabled),.attendance-tab:active:not(:disabled),.philiri-tab:active:not(:disabled),.reading-subtab:active:not(:disabled),.rma-period-tab:active:not(:disabled),.rma-view-tab:active:not(:disabled){transform:translateY(1px)}
+.tab:disabled,.attendance-tab:disabled,.philiri-tab:disabled,.reading-subtab:disabled,.rma-period-tab:disabled,.rma-view-tab:disabled{opacity:.55;cursor:not-allowed}
 .rma-export-actions{display:flex;flex-wrap:wrap;gap:var(--ds-space-2)}
 .rma-export-actions .btn{width:auto;margin:0;padding:9px 12px;font-size:.84rem}
 .rma-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ds-space-3);margin:0 0 var(--ds-space-4)}
