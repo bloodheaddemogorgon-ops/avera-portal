@@ -23,6 +23,10 @@ async function close(server) {
   await new Promise((resolve) => server.close(resolve));
 }
 
+function normalizeSource(source) {
+  return source.replace(/\r\n/g, "\n");
+}
+
 test("nutrition and RMA cycle tabs keep their own handlers and selection", async () => {
   const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
   const nutritionSwitch = script.match(/function selectNutritionalCycle\(cycle,focusTab\)\{[\s\S]*?\n  \}/);
@@ -713,7 +717,7 @@ test("shared API keeps portal sessions isolated across local ports", async (cont
 });
 
 test("saved class programs update calendar state through its own event boundary", async () => {
-  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const script = normalizeSource(await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"));
   const saveFunction = script.match(
     /async function saveTeacherClassProgram\(\)\{([\s\S]*?)\n  \}\n  async function downloadTeacherClassProgram/,
   );
@@ -724,11 +728,14 @@ test("saved class programs update calendar state through its own event boundary"
 });
 
 test("teacher calendar switches between school-year and weekly class schedule views", async () => {
-  const [html, script, styles] = await Promise.all([
+  const [htmlSource, scriptSource, stylesSource] = await Promise.all([
     fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "assets", "portal.css"), "utf8"),
   ]);
+  const html = normalizeSource(htmlSource);
+  const script = normalizeSource(scriptSource);
+  const styles = normalizeSource(stylesSource);
   assert.match(html, /id="topbarClassScheduleToggle"[^>]*aria-label="Open class schedule"/);
   assert.match(script, /\$\("topbarClassScheduleToggle"\)\.hidden=accountType!=="teacher"/);
   assert.match(script, /\$\("topbarClassScheduleToggle"\)\.onclick=function\(\)\{[\s\S]*?showDashboardPage\("tools"\);[\s\S]*?selectToolPanel\("calendarPanel",false\);[\s\S]*?setTeacherCalendarMode\("class-schedule"\)/);

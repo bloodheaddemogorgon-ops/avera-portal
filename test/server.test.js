@@ -68,7 +68,7 @@ async function includePortalAssets(html) {
     fs.readFile(path.join(__dirname, "..", "assets", "portal.css"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"),
   ]);
-  return `${html}\n${styles}\n${script}`;
+  return `${html}\n${styles}\n${script}`.replace(/\r\n/g, "\n");
 }
 
 async function readPortalPageSource() {
@@ -1730,17 +1730,30 @@ test("SF10 upload endpoint authenticates teachers and imports final ratings", as
   });
 
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(path.join(__dirname, "..", "SF10.xlsx"));
-  const front = workbook.getWorksheet("Front");
+  const front = workbook.addWorksheet("Front");
+  const back = workbook.addWorksheet("Back");
+  front.getCell("B21").value = "Scholastic Record";
+  back.getCell("B2").value = "Scholastic Record";
+  front.getCell("I10").value = "Learner Reference Number (LRN):";
   front.getCell("J10").value = "123456789012";
-  front.getCell("D23").value = "Previous Grade School";
-  front.getCell("S23").value = "765432";
-  front.getCell("D24").value = "North District";
-  front.getCell("I24").value = "Sample Division";
-  front.getCell("T24").value = "Region IX";
-  front.getCell("J25").value = "Mabini";
-  front.getCell("S25").value = "2024-2025";
-  front.getCell("H26").value = "Teacher Example";
+  front.getCell("B23").value = "School:";
+  front.getCell("C23").value = "Previous Grade School";
+  front.getCell("E23").value = "School ID:";
+  front.getCell("F23").value = "765432";
+  front.getCell("B24").value = "District:";
+  front.getCell("C24").value = "North District";
+  front.getCell("D24").value = "Division";
+  front.getCell("E24").value = "Sample Division";
+  front.getCell("F24").value = "Region:";
+  front.getCell("G24").value = "Region IX";
+  front.getCell("F25").value = "Grade 1";
+  front.getCell("B25").value = "Section:";
+  front.getCell("C25").value = "Mabini";
+  front.getCell("D25").value = "School Year:";
+  front.getCell("E25").value = "2024-2025";
+  front.getCell("B26").value = "Name of Adviser/Teacher:";
+  front.getCell("C26").value = "Teacher Example";
+  front.getCell("B30").value = "English";
   front.getCell("P30").value = 87;
   front.getCell("S30").value = "Passed";
   front.getCell("P45").value = 88;
