@@ -39,3 +39,8 @@ color preference. Its chart series retain distinct colors for identification.
   dialogs, empty states, and print views.
 - Edit existing rules where possible; avoid adding competing overrides or
   `!important` except where an existing functional requirement needs it.
+- Keep official report and worksheet layouts, user-authored banner previews,
+  calendar status markings, and chart-series distinctions intact. The
+  surrounding controls can use the shared system without recoloring documents.
+- Preserve the existing sign-in branding and in-progress calendar changes when
+  working around them; do not overwrite unrelated worktree edits.
