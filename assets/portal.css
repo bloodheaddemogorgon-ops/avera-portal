@@ -555,8 +555,8 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .roster-actions{display:grid;flex:1 1 380px;min-width:0;grid-template-columns:1.15fr .8fr 1fr;align-items:stretch;gap:8px}
 .heading-actions .btn{width:auto;min-width:0;min-height:44px;margin:0;padding:9px 12px;border-radius:11px;font-size:.82rem;line-height:1.25;white-space:nowrap}
 .roster-actions #addStudent{box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 24%,transparent)}
-.data-card{overflow:hidden;border:1px solid var(--line);border-radius:18px;background:var(--card);box-shadow:var(--shadow)}
-.data-card-header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--line)}
+.data-card{overflow:hidden;border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface);box-shadow:none}
+.data-card-header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--ds-border)}
 .data-card-header h2{margin:0;font-size:1rem}
 .student-count{color:var(--muted);font-size:.85rem}
 .eclass-table-wrap{max-height:70vh;overflow:auto;border:1px solid #c8d1df;border-radius:10px;background:#fff;overscroll-behavior:contain}
@@ -2221,11 +2221,10 @@ body:not(.portal-active) #authCard .hint{line-height:1.55}
 .page-heading h1{margin:0 0 4px;font-size:clamp(1.45rem,1.1rem + 1vw,1.9rem);letter-spacing:-.01em}
 .page-heading p{max-width:62ch;color:var(--gd-text-secondary);font-size:.92rem}
 .heading-actions,.dashboard-heading-actions{gap:10px}
-.data-card{border-radius:var(--gd-radius-lg);box-shadow:var(--gd-shadow-sm)}
 .data-card-header{
   min-height:62px;
   padding:16px 20px;
-  background:var(--gd-surface);
+  background:var(--ds-surface);
 }
 .data-card-header h2{font-size:1rem;letter-spacing:-.01em}
 .student-count{padding:5px 10px;border:1px solid color-mix(in srgb,var(--gd-primary) 16%,var(--gd-border));border-radius:999px;background:var(--gd-primary-soft);color:var(--gd-primary);font-size:.78rem;font-weight:700}
@@ -2331,7 +2330,6 @@ body:not(.portal-active) #authCard .hint{line-height:1.55}
   .page-content{padding:20px 14px 28px}
   .page-heading{margin-bottom:18px}
   .page-heading h1{font-size:1.55rem}
-  .data-card{border-radius:15px}
   .data-card-header{padding:14px 16px}
   .student-table th,.student-table td{padding:11px 10px}
   .student-table th:first-child,.student-table td:first-child{padding-left:14px}
@@ -3265,8 +3263,7 @@ body:not(.portal-active) #submit{
 }
 :root[data-theme="light"] .dashboard-hero,
 :root[data-theme="light"] .dashboard-metric-card,
-:root[data-theme="light"] .dashboard-card,
-:root[data-theme="light"] .data-card{
+:root[data-theme="light"] .dashboard-card{
   border:1px solid rgba(226,232,240,.82);
   background:rgba(255,255,255,.86);
   box-shadow:0 12px 34px rgba(15,23,42,.055);
