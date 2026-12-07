@@ -2219,7 +2219,7 @@ body:not(.portal-active) #authCard .hint{line-height:1.55}
 .topbar-settings:hover,.topbar-calendar-toggle:hover,.topbar-class-schedule-toggle:hover{border-color:var(--gd-primary);background:var(--gd-primary-soft);color:var(--gd-primary);box-shadow:var(--gd-shadow-xs)}
 .profile-logout{border-color:var(--gd-border);border-radius:var(--gd-radius-sm);background:var(--gd-surface);color:var(--gd-text-secondary);transition:all var(--gd-dur) var(--gd-ease)}
 .profile-logout:hover{border-color:color-mix(in srgb,var(--gd-danger) 35%,var(--gd-border));background:var(--gd-danger-soft);color:var(--gd-danger)}
-.page-content{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;row-gap:clamp(16px,1.8vw,22px);min-width:0;max-width:1500px;padding:28px 32px 44px;line-height:1.45}
+.page-content{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;row-gap:clamp(var(--ds-space-4),1.8vw,var(--ds-space-6));min-width:0;max-width:1500px;padding:var(--ds-space-8) var(--ds-space-8) var(--ds-space-12);line-height:1.45}
 .page-heading{gap:16px;margin-bottom:22px}
 .page-heading h1{margin:0 0 4px;font-size:clamp(1.45rem,1.1rem + 1vw,1.9rem);letter-spacing:-.01em}
 .page-heading p{max-width:70ch;color:var(--gd-text-secondary);font-size:.92rem}
@@ -3239,7 +3239,7 @@ body:not(.portal-active) #submit{
 :root[data-theme="light"] .page-content,
 :root:not([data-theme]) .page-content{
   max-width:1480px;
-  padding:28px 32px 40px;
+  padding:var(--ds-space-8) var(--ds-space-8) var(--ds-space-12);
 }
 :root[data-theme="light"] .page-heading h1,
 :root[data-theme="light"] .dashboard-page-heading h1{
