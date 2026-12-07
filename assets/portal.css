@@ -662,10 +662,9 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .grade-summary-controls .form-field label{display:block;margin:0 0 5px}
 .grade-summary-controls .btn{width:auto;margin:0;padding:var(--ds-space-2) var(--ds-space-3);font-size:var(--ds-type-sm)}
 .reading-subtabs{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;margin:0 0 20px}
-.reading-tab-group{min-width:0;padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--card);box-shadow:0 1px 2px rgba(20,28,50,.04)}
-.reading-tab-group[data-tab-kind="report"]{border-top:3px solid #5685cc}
-.reading-tab-group[data-tab-kind="record"]{border-top:3px solid var(--accent)}
-.reading-tab-group h2{margin:0 0 10px;color:var(--ink);font-size:.82rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.reading-tab-group{min-width:0;padding:var(--ds-space-4);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface)}
+.reading-tab-group[data-tab-kind="report"],.reading-tab-group[data-tab-kind="record"]{border-top:3px solid var(--ds-accent)}
+.reading-tab-group h2{margin:0 0 var(--ds-space-3);color:var(--ds-text);font-size:var(--ds-type-sm);font-weight:700}
 .reading-tab-options{display:flex;flex-wrap:wrap;gap:8px}
 .reading-subtab{flex:1 1 145px;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit;font-size:.9rem;font-weight:600;line-height:1.35;text-align:left;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
 .reading-subtab:hover:not(:disabled){border-color:var(--accent);color:var(--ink)}
@@ -695,14 +694,17 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .philiri-layout{display:grid;gap:var(--ds-space-4);margin-bottom:var(--ds-space-6)}
 .philiri-controls,.philiri-toolbar,.philiri-filter-row{display:flex;align-items:end;flex-wrap:wrap;gap:var(--ds-space-3)}
 .philiri-download{position:relative}
-.philiri-download-options{position:absolute;z-index:30;top:calc(100% + 6px);right:0;min-width:270px;padding:6px;border:1px solid var(--line,#d9dff0);border-radius:12px;background:#fff;box-shadow:0 14px 34px rgba(30,27,75,.18);display:grid;gap:4px}
+.philiri-download-options{position:absolute;z-index:30;top:calc(100% + 6px);right:0;min-width:270px;padding:var(--ds-space-1);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface);color:var(--ds-text);box-shadow:var(--ds-shadow-overlay);display:grid;gap:var(--ds-space-1)}
 .philiri-download-options[hidden]{display:none}
-.philiri-download-options button{padding:10px 12px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.philiri-download-options button:hover,.philiri-download-options button:focus-visible{background:#eef0ff;outline:none}
-.philiri-download-options small{display:block;color:#64748b}
+.philiri-download-options button{min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid transparent;border-radius:var(--ds-radius-control);background:var(--ds-surface);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.philiri-download-options button:hover:not(:disabled){border-color:var(--ds-accent)}
+.philiri-download-options button:focus-visible{outline:2px solid var(--ds-accent);outline-offset:1px}
+.philiri-download-options button:active:not(:disabled){transform:translateY(1px)}
+.philiri-download-options button:disabled{opacity:.58;cursor:not-allowed}
+.philiri-download-options small{display:block;color:var(--ds-muted)}
 .philiri-controls .form-field,.philiri-filter-row .form-field{min-width:min(100%,190px);flex:1}
 .philiri-controls .form-field label,.philiri-filter-row .form-field label{margin-top:0}
-.philiri-controls input,.philiri-controls select,.philiri-filter-row input,.philiri-filter-row select,.philiri-assessment-grid input,.philiri-assessment-grid select{width:100%;min-height:42px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit}
+.philiri-controls input,.philiri-controls select,.philiri-filter-row input,.philiri-filter-row select,.philiri-assessment-grid input,.philiri-assessment-grid select{width:100%;min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit}
 .philiri-panel{display:grid;gap:var(--ds-space-4)}
 .philiri-card{padding:var(--ds-space-6);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface);box-shadow:none}
 .philiri-card h2{margin:0 0 var(--ds-space-3);color:var(--ds-text);font-size:var(--ds-type-base);line-height:var(--ds-leading-heading)}
