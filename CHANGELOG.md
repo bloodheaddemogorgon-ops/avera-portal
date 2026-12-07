@@ -9,6 +9,7 @@
 
 ### Reliability and stability
 - Added regression coverage for separate assessment cycles, attendance-summary ownership and date filtering, and responsive navigation.
+- Updated the production PDF dependency tree to a patched DOMPurify version.
 
 ---
 
