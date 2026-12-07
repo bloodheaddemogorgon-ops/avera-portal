@@ -1734,19 +1734,19 @@ input.nutritional-measurement-input{width:120px;min-height:38px;padding:var(--ds
 .tab:hover:not([aria-selected="true"]),.attendance-tab:hover:not([aria-selected="true"]),.philiri-tab:hover:not([aria-selected="true"]),.reading-subtab:hover:not([aria-selected="true"]),.rma-period-tab:hover:not([aria-selected="true"]),.rma-view-tab:hover:not([aria-selected="true"]){border-color:color-mix(in srgb,var(--accent) 24%,var(--line));background:var(--soft);color:var(--accent)}
 .tab[aria-selected="true"],.attendance-tab[aria-selected="true"],.philiri-tab[aria-selected="true"],.reading-subtab[aria-selected="true"],.rma-period-tab[aria-selected="true"],.rma-view-tab[aria-selected="true"]{border-color:var(--accent);background:var(--accent);color:var(--accent-ink);box-shadow:0 3px 9px color-mix(in srgb,var(--accent) 24%,transparent)}
 .tab:focus-visible,.attendance-tab:focus-visible,.philiri-tab:focus-visible,.reading-subtab:focus-visible,.rma-period-tab:focus-visible,.rma-view-tab:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.rma-export-actions{display:flex;flex-wrap:wrap;gap:8px}
+.rma-export-actions{display:flex;flex-wrap:wrap;gap:var(--ds-space-2)}
 .rma-export-actions .btn{width:auto;margin:0;padding:9px 12px;font-size:.84rem}
-.rma-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 18px}
-.rma-stat{min-width:0;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
-.rma-stat span{display:block;color:var(--muted);font-size:.8rem;font-weight:600}
-.rma-stat strong{display:block;margin-top:5px;font-size:1.35rem;overflow-wrap:anywhere}
-.rma-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:0 0 18px}
+.rma-stat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--ds-space-3);margin:0 0 var(--ds-space-4)}
+.rma-stat{min-width:0;padding:var(--ds-space-4);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface)}
+.rma-stat span{display:block;color:var(--ds-muted);font-size:var(--ds-type-sm);font-weight:600;line-height:var(--ds-leading-body)}
+.rma-stat strong{display:block;margin-top:var(--ds-space-1);color:var(--ds-text);font-size:var(--ds-type-xl);line-height:var(--ds-leading-heading);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.rma-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ds-space-4);margin:0 0 var(--ds-space-4)}
 .rma-chart-wide{grid-column:1/-1}
-.rma-chart-card{min-width:0;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
-.rma-chart-card h2{margin:0;font-size:1rem}
-.rma-chart-card p{margin:4px 0 0;color:var(--muted);font-size:.82rem}
-.rma-chart-card>label{display:block;margin:10px 0 4px;font-size:.82rem}
-.rma-chart-card>select{min-height:38px;max-width:100%;padding:7px 30px 7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--field);color:var(--ink);font:inherit}
+.rma-chart-card{min-width:0;padding:var(--ds-space-6);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface)}
+.rma-chart-card h2{margin:0;color:var(--ds-text);font-size:var(--ds-type-base);line-height:var(--ds-leading-heading)}
+.rma-chart-card p{margin:var(--ds-space-1) 0 0;color:var(--ds-muted);font-size:var(--ds-type-sm);line-height:var(--ds-leading-body)}
+.rma-chart-card>label{display:block;margin:var(--ds-space-3) 0 var(--ds-space-1);color:var(--ds-text);font-size:var(--ds-type-sm)}
+.rma-chart-card>select{min-height:44px;max-width:100%;padding:var(--ds-space-2) 38px var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background-color:var(--ds-surface);color:var(--ds-text);font:inherit}
 .rma-chart{display:block;width:100%;height:auto;margin-top:12px;overflow:visible}
 .rma-chart text{fill:var(--ink);font-family:inherit;font-size:12px}
 .rma-entry-table{min-width:0}
@@ -1787,8 +1787,8 @@ input.nutritional-measurement-input{width:120px;min-height:38px;padding:var(--ds
 .rma-domain-table th{color:var(--muted);font-size:.76rem;text-transform:uppercase}
 .rma-template-note{margin:8px 0 14px;color:var(--muted);font-size:.84rem;line-height:1.6}
 .rma-legacy-result{color:var(--muted);font-size:.8rem}
-.rma-analysis{margin:14px 0 0;color:var(--muted);line-height:1.6}
-.rma-section-title{margin:22px 0 10px;font-size:1.1rem}
+.rma-analysis{max-width:75ch;margin:var(--ds-space-4) 0 0;color:var(--ds-muted);line-height:var(--ds-leading-body)}
+.rma-section-title{margin:var(--ds-space-6) 0 var(--ds-space-3);color:var(--ds-text);font-size:var(--ds-type-lg);line-height:var(--ds-leading-heading)}
 .parent-link-select{min-width:190px;max-width:280px}
 .student-table th,.student-table td{padding:14px 18px;border-bottom:1px solid var(--line);vertical-align:top}
 .student-table th{color:var(--gd-text-secondary);font-size:.76rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
@@ -2044,6 +2044,9 @@ body.portal-active .brand,body.portal-active #authCard{display:none}
   body.rma-printing .rma-export-actions,body.rma-printing .rma-period-tabs,body.rma-printing .rma-view-tabs,body.rma-printing #rmaEntryPanel,body.rma-printing #rmaNotice{display:none!important}
   body.rma-printing .rma-chart-grid{grid-template-columns:1fr 1fr}
   body.rma-printing .rma-chart-card,body.rma-printing .data-card{break-inside:avoid;box-shadow:none}
+  body.rma-printing .rma-stat,body.rma-printing .rma-chart-card{background:#fff;color:#111}
+  body.rma-printing .rma-stat span,body.rma-printing .rma-stat strong,body.rma-printing .rma-chart-card h2,body.rma-printing .rma-chart-card p,body.rma-printing .rma-chart-card>label,body.rma-printing .rma-analysis,body.rma-printing .rma-section-title{color:#111}
+  body.rma-printing .rma-chart-card>select{border-color:#111;background-color:#fff;color:#111}
   body.rma-printing .table-wrap{overflow:visible}
   body.rma-printing .student-table{min-width:0;width:100%;font-size:8pt}
   body.rma-printing .student-table th,body.rma-printing .student-table td{padding:4px;white-space:normal}
