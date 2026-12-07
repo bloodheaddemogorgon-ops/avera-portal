@@ -628,9 +628,9 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .eclass-table .eclass-summary-cell{background:#f3f3f3}
 .eclass-table .eclass-grade-cell{font-weight:700}
 .eclass-table .eclass-descriptor{width:120px}
-.attendance-overview{display:grid;grid-template-columns:repeat(2,minmax(132px,1fr));gap:10px}
-.attendance-metric{display:grid;min-width:0;gap:2px;padding:8px 11px;border:1px solid color-mix(in srgb,var(--accent) 18%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--soft) 55%,var(--card))}
-.attendance-metric-label{color:var(--muted);font-size:.68rem;font-weight:800;letter-spacing:.06em}
+.attendance-overview{display:grid;grid-template-columns:repeat(2,minmax(132px,1fr));gap:var(--ds-space-2)}
+.attendance-metric{display:grid;min-width:0;gap:var(--ds-space-1);padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface)}
+.attendance-metric-label{color:var(--ds-muted);font-size:var(--ds-type-xs);font-weight:600}
 #attendancePage .data-card-header{flex-wrap:wrap}
 .attendance-no-class-summary{flex:1 1 100%;padding-top:12px;border-top:1px dashed var(--line);font-size:.82rem}
 .attendance-no-class-summary strong{display:block;margin-bottom:6px;color:var(--muted);font-size:.68rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
@@ -638,7 +638,7 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .attendance-no-class-summary li{max-width:min(420px,75vw);padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--ink);overflow-wrap:anywhere}
 .attendance-no-class-summary li b{color:var(--accent)}
 .attendance-no-class-summary li em{color:var(--muted);font-style:normal}
-.attendance-metric strong{color:var(--accent);font-size:1.2rem;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.attendance-metric strong{color:var(--ds-text);font-size:var(--ds-type-lg);font-weight:700;line-height:var(--ds-leading-heading);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .table-wrap{overflow-x:auto}
 .student-table{width:100%;border-collapse:collapse;text-align:left}
 .grade-summary-table{min-width:1180px}
@@ -1594,16 +1594,17 @@ input.nutritional-measurement-input{width:120px;min-height:38px;padding:var(--ds
 .philiri-language-results-card .table-wrap{max-height:420px}
 .philiri-language-results-card .student-table{min-width:980px}
 @media(max-width:760px){.philiri-language-results-grid{grid-template-columns:1fr;padding:0 12px 12px}}
-.attendance-month-controls{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:14px 20px;margin-bottom:12px;padding:14px 18px;border:1px solid color-mix(in srgb,var(--accent) 20%,var(--line));border-radius:16px;background:linear-gradient(120deg,color-mix(in srgb,var(--soft) 70%,var(--card)),var(--card) 76%)}
-.attendance-period-nav{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
-.attendance-nav-btn,.attendance-today-btn{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-weight:700;cursor:pointer}
+.attendance-month-controls{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:var(--ds-space-3) var(--ds-space-4);margin-bottom:var(--ds-space-3);padding:var(--ds-space-4);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface)}
+.attendance-period-nav{display:flex;flex-wrap:wrap;align-items:end;gap:var(--ds-space-2)}
+.attendance-nav-btn,.attendance-today-btn{min-height:44px;padding:0 var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit;font-weight:700;cursor:pointer}
 .attendance-nav-btn{width:44px;padding:0;font-size:1.5rem;line-height:1}
-.attendance-today-btn{border-color:var(--accent);color:var(--accent)}
-.attendance-nav-btn:hover:not(:disabled),.attendance-today-btn:hover{background:var(--soft)}
-.attendance-nav-btn:disabled{opacity:.45;cursor:not-allowed}
-.attendance-nav-btn:focus-visible,.attendance-today-btn:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.attendance-today-btn{border-color:var(--ds-accent);color:var(--ds-accent)}
+.attendance-nav-btn:hover:not(:disabled),.attendance-today-btn:hover:not(:disabled){border-color:var(--ds-accent);box-shadow:0 0 0 1px var(--ds-accent)}
+.attendance-nav-btn:disabled,.attendance-today-btn:disabled{opacity:.55;cursor:not-allowed}
+.attendance-nav-btn:focus-visible,.attendance-today-btn:focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
+.attendance-nav-btn:active:not(:disabled),.attendance-today-btn:active:not(:disabled){transform:translateY(1px)}
 .attendance-month-controls .attendance-search{flex:1 1 220px;max-width:320px}
-.attendance-month-controls .attendance-search input{width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+.attendance-month-controls .attendance-search input{width:100%;min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit}
 .attendance-legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px}
 .attendance-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--muted);font-size:.76rem;font-weight:600}
 .attendance-chip b{color:var(--ink)}
@@ -1631,10 +1632,10 @@ input.nutritional-measurement-input{width:120px;min-height:38px;padding:var(--ds
 .attendance-period-intro strong{display:block;color:var(--ink);font-size:.9rem}
 .attendance-period-intro p{margin:3px 0 0;color:var(--muted);font-size:.8rem}
 .attendance-month-controls .form-field{min-width:0;margin:0}
-.attendance-month-controls .form-field label{margin:0 0 6px;color:var(--muted);font-size:.72rem;font-weight:800;letter-spacing:.045em;text-transform:uppercase}
-.attendance-month-controls .form-field select{width:100%;min-height:44px;padding:9px 34px 9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-weight:600}
-#attendancePage .data-card{border-color:color-mix(in srgb,var(--accent) 14%,var(--line));box-shadow:0 10px 30px color-mix(in srgb,var(--ink) 7%,transparent)}
-#attendancePage .data-card-header{align-items:center;padding:12px 16px;background:linear-gradient(135deg,color-mix(in srgb,var(--soft) 58%,var(--card)),var(--card) 72%)}
+.attendance-month-controls .form-field label{margin:0 0 var(--ds-space-2);color:var(--ds-muted);font-size:var(--ds-type-sm);font-weight:600}
+.attendance-month-controls .form-field select{width:100%;min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background-color:var(--ds-surface);color:var(--ds-text);font:inherit;font-weight:600;appearance:auto}
+#attendancePage .data-card{border-color:var(--ds-border);box-shadow:none}
+#attendancePage .data-card-header{align-items:center;padding:var(--ds-space-4);background:var(--ds-surface)}
 #attendancePage .data-card-header h2{font-size:1rem}
 .attendance-table-scroll,.attendance-summary-scroll{margin:0 10px;border:1px solid var(--line);border-radius:12px;background:var(--card);overscroll-behavior:contain}
 .attendance-guidance{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;padding:15px 18px 17px}
@@ -1993,7 +1994,7 @@ body.portal-active .brand,body.portal-active #authCard{display:none}
   #attendancePage .data-card-header{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:11px}
   .attendance-overview{grid-template-columns:repeat(2,minmax(0,1fr))}
   .attendance-metric{padding:9px 10px}
-  .attendance-metric-label{font-size:.62rem}
+  .attendance-metric-label{font-size:var(--ds-type-xs)}
   .attendance-table-scroll,.attendance-summary-scroll{margin-right:8px;margin-left:8px}
   .attendance-guidance{grid-template-columns:minmax(0,1fr);padding:12px}
   .attendance-actions{display:grid;grid-template-columns:minmax(0,1fr);padding:10px}
