@@ -520,8 +520,8 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .page-heading p{margin:0;color:var(--muted)}
 .page-heading .btn{width:auto;min-width:156px;margin:0;padding:12px 18px}
 .section-filter-field{width:min(100%,230px);min-width:0;flex:1;margin:0}
-.section-filter-field label{margin:0 0 6px;color:var(--muted);font-size:.76rem;font-weight:700;letter-spacing:.045em;text-transform:uppercase}
-.section-filter-field select{width:100%;min-height:44px;padding:9px 34px 9px 12px;border:1px solid var(--line);border-radius:11px;background:var(--card);color:var(--ink);font:inherit;font-weight:600}
+.section-filter-field.form-field label{margin:0 0 var(--ds-space-2);color:var(--ds-muted);font-size:var(--ds-type-sm);font-weight:600}
+.section-filter-field.form-field select{width:100%;min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background-color:var(--ds-surface);color:var(--ds-text);font:inherit;font-weight:600;appearance:auto}
 .section-create-btn{min-height:44px}
 .admin-account-filters{padding:16px 20px;border-bottom:1px solid var(--line)}
 .admin-account-overview{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:0 0 20px}
@@ -555,14 +555,12 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .admin-account-guidance{margin:0;padding:13px 18px;border-bottom:1px solid var(--line);background:var(--field);color:var(--muted);font-size:.82rem;line-height:1.5}
 #studentsPage .page-heading{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .heading-actions{display:flex;flex-wrap:wrap;gap:12px;align-items:stretch}
-.section-switcher{display:flex;flex:1 1 340px;min-width:0;align-items:flex-end;gap:9px;padding:12px;border:1px solid color-mix(in srgb,var(--accent) 24%,var(--line));border-radius:15px;background:linear-gradient(135deg,var(--soft),var(--card) 72%)}
-.section-switch-button{flex:0 0 auto;min-height:44px;margin:0!important;padding:9px 14px!important;border-color:color-mix(in srgb,var(--accent) 42%,var(--line))!important;color:var(--accent)!important;font-size:.84rem!important;font-weight:700!important}
+.section-switcher{display:flex;flex:1 1 340px;min-width:0;align-items:flex-end;gap:var(--ds-space-2);padding:var(--ds-space-3);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface)}
+.section-switch-button{flex:0 0 auto;min-height:44px}
 .heading-actions .section-switch-button{min-width:132px}
-.section-switch-button[aria-pressed="true"]{border-color:var(--accent)!important;background:var(--accent)!important;color:var(--accent-ink)!important;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 22%,transparent)!important}
-.section-switch-button[aria-pressed="true"]:hover:not(:disabled){filter:brightness(1.06)}
+.section-switch-button[aria-pressed="true"],.section-switch-button[aria-pressed="true"]:hover:not(:disabled){border-color:var(--ds-accent);background:var(--ds-accent);color:var(--ds-on-accent)}
 .roster-actions{display:grid;flex:1 1 380px;min-width:0;grid-template-columns:1.15fr .8fr 1fr;align-items:stretch;gap:8px}
 .heading-actions .btn{width:auto;min-width:0;min-height:44px;margin:0;padding:9px 12px;border-radius:11px;font-size:.82rem;line-height:1.25;white-space:nowrap}
-.roster-actions #addStudent{box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 24%,transparent)}
 .data-card{overflow:hidden;border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface);box-shadow:none}
 .data-card-header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--ds-border)}
 .data-card-header h2{margin:0;font-size:1rem}
@@ -2258,25 +2256,24 @@ body:not(.portal-active) #authCard .err{color:var(--ds-danger)}
 .student-table td{vertical-align:middle}
 .student-table th:first-child,.student-table td:first-child{padding-left:22px}
 .student-table th:last-child,.student-table td:last-child{padding-right:22px}
-.roster-toolbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;padding:12px 22px;border-bottom:1px solid var(--line)}
-.roster-toolbar input[type="search"]{flex:1 1 260px;max-width:360px;min-height:38px;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--ink);font:inherit;font-size:.88rem}
-.roster-toolbar input[type="search"]:focus{outline:2px solid var(--accent);outline-offset:1px}
-.roster-chips{display:flex;gap:8px;flex-wrap:wrap}
-.roster-chip{padding:4px 12px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--muted);font-size:.78rem;font-weight:700}
+.roster-toolbar{display:flex;flex-wrap:wrap;gap:var(--ds-space-3) var(--ds-space-4);align-items:center;justify-content:space-between;padding:var(--ds-space-3) var(--ds-space-6);border-bottom:1px solid var(--ds-border)}
+.roster-toolbar input[type="search"]{flex:1 1 260px;max-width:360px;min-height:44px;padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-muted);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit;font-size:var(--ds-type-sm)}
+.roster-toolbar input[type="search"]:focus{outline:2px solid var(--ds-accent);outline-offset:2px}
+.roster-chips{display:flex;gap:var(--ds-space-2);flex-wrap:wrap}
+.roster-chip{padding:var(--ds-space-1) var(--ds-space-3);border:1px solid var(--ds-border);border-radius:var(--ds-radius-pill);background:var(--ds-surface);color:var(--ds-muted);font-size:var(--ds-type-xs);font-weight:700;font-variant-numeric:tabular-nums}
 .student-identity{display:flex;align-items:center;gap:12px}
-.student-avatar{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:color-mix(in srgb,var(--accent) 24%,var(--card));color:var(--accent);font-size:.78rem;font-weight:800}
+.student-avatar{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--ds-bg);color:var(--ds-text);font-size:.78rem;font-weight:700}
 .student-identity .student-name{display:block;font-weight:700}
 .student-identity .student-sub{display:none;color:var(--muted);font-size:.76rem}
 .student-lrn{font-variant-numeric:tabular-nums;letter-spacing:.02em}
-.gender-badge{display:inline-block;padding:3px 11px;border-radius:999px;background:var(--field);border:1px solid var(--line);font-size:.78rem;font-weight:700}
-.gender-badge.male{color:#7db4f0;border-color:color-mix(in srgb,#7db4f0 45%,transparent)}
-.gender-badge.female{color:#f09ac0;border-color:color-mix(in srgb,#f09ac0 45%,transparent)}
+.gender-badge{display:inline-block;padding:var(--ds-space-1) var(--ds-space-2);border:1px solid var(--ds-border);border-radius:var(--ds-radius-pill);background:var(--ds-surface);font-size:var(--ds-type-xs);font-weight:700}
+.gender-badge.male,.gender-badge.female{color:var(--ds-text)}
 .student-table tbody tr:nth-child(even){background:color-mix(in srgb,var(--field) 40%,transparent)}
 .student-table tbody tr[hidden]{display:none}
-.student-details-link{padding:6px 14px;border:1px solid var(--accent);border-radius:999px;background:transparent;color:var(--accent);font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}
+.student-details-link{padding:var(--ds-space-2) var(--ds-space-3);border:1px solid var(--ds-accent);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-accent);font:inherit;font-size:var(--ds-type-sm);font-weight:700;cursor:pointer}
 .student-details-link+.student-details-link{margin-left:6px}
-.student-details-link.danger{border-color:#e57373;color:#e57373}
-.student-details-link.danger:hover{background:#e57373;color:#fff}
+.student-details-link.danger{border-color:var(--ds-danger);color:var(--ds-danger)}
+.student-details-link.danger:hover:not(:disabled){background:var(--ds-surface);color:var(--ds-danger);box-shadow:0 0 0 1px var(--ds-danger)}
 .student-status-tag{display:inline-block;margin-top:4px;padding:2px 10px;border-radius:999px;font-size:.72rem;font-weight:800;letter-spacing:.03em}
 .student-status-tag.nls{background:rgba(229,115,115,.18);color:#e57373}
 .student-status-tag.to{background:rgba(240,180,80,.18);color:#e0a040}
@@ -2285,7 +2282,10 @@ body:not(.portal-active) #authCard .err{color:var(--ds-danger)}
 .student-table tbody tr.student-row-inactive,.student-table tbody tr.student-row-inactive:nth-child(even){background:rgba(128,128,128,.22)}
 .student-table tbody tr.student-row-inactive .student-name,.student-table tbody tr.student-row-inactive td{color:var(--muted)}
 .student-table tbody tr.student-row-inactive .student-avatar{background:rgba(128,128,128,.35);color:var(--muted)}
-.student-details-link:hover{background:var(--accent);color:var(--accent-ink)}
+.student-details-link:hover:not(:disabled){background:var(--ds-accent);color:var(--ds-on-accent)}
+.student-details-link:focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
+.student-details-link:active:not(:disabled){transform:translateY(1px)}
+.student-details-link:disabled{opacity:.55;cursor:not-allowed}
 .student-detail-view{padding:22px}
 .student-detail-head{display:flex;align-items:center;gap:16px;padding-bottom:18px;border-bottom:1px solid var(--line)}
 .student-detail-head .student-details-link{margin-left:auto}
@@ -2316,7 +2316,7 @@ body:not(.portal-active) #authCard .err{color:var(--ds-danger)}
   #studentsPage .heading-actions{display:grid;grid-template-columns:minmax(300px,.9fr) minmax(360px,1.1fr);gap:12px}
   #studentsPage .section-switcher{min-width:0;gap:8px;padding:10px}
   #studentsPage .heading-actions .section-filter-field{width:auto}
-  #studentsPage .heading-actions .section-switch-button{min-width:112px;padding:8px 10px!important}
+  #studentsPage .heading-actions .section-switch-button{min-width:112px;padding:8px 10px}
   #studentsPage .roster-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   #studentsPage .heading-actions .btn{white-space:normal}
 }
