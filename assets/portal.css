@@ -286,14 +286,14 @@ h1{margin:0 0 4px;font-size:clamp(1.45rem,1.1rem + 1vw,1.9rem);font-weight:800;l
 .tab{background:none;border:0;font:inherit;font-weight:600;font-size:1.05rem;color:var(--muted);padding:2px 0 8px;cursor:pointer;border-bottom:2px solid transparent}
 .tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
 label{display:block;margin:14px 0 6px;color:var(--gd-text-secondary);font-size:.82rem;font-weight:700}
-input:not([type]),input[type="text"],input[type="email"],input[type="password"],input[type="number"],input[type="date"],input[type="search"],input[type="time"],input[type="tel"],select,textarea{width:100%;min-width:0;padding:11px 14px;border:1.5px solid var(--gd-border);border-radius:var(--gd-radius-sm);background:var(--gd-surface);color:var(--gd-text);font:inherit;appearance:none;transition:border-color var(--gd-dur) var(--gd-ease),box-shadow var(--gd-dur) var(--gd-ease),background var(--gd-dur) var(--gd-ease)}
+input:not([type]),input[type="text"],input[type="email"],input[type="password"],input[type="number"],input[type="date"],input[type="search"],input[type="time"],input[type="tel"],select,textarea{width:100%;min-width:0;padding:11px 14px;border:1px solid var(--ds-border);border-radius:var(--ds-radius-control);background:var(--ds-surface);color:var(--ds-text);font:inherit;appearance:none;transition:border-color var(--gd-dur) var(--gd-ease),box-shadow var(--gd-dur) var(--gd-ease),background var(--gd-dur) var(--gd-ease)}
 input:not([type]):hover,input[type="text"]:hover,input[type="email"]:hover,input[type="password"]:hover,input[type="number"]:hover,input[type="date"]:hover,input[type="search"]:hover,input[type="time"]:hover,input[type="tel"]:hover,select:hover,textarea:hover{border-color:var(--gd-border-strong)}
-input:not([type]):focus,input[type="text"]:focus,input[type="email"]:focus,input[type="password"]:focus,input[type="number"]:focus,input[type="date"]:focus,input[type="search"]:focus,input[type="time"]:focus,input[type="tel"]:focus,select:focus,textarea:focus{outline:none;border-color:var(--gd-primary);box-shadow:var(--gd-ring)}
+input:not([type]):focus,input[type="text"]:focus,input[type="email"]:focus,input[type="password"]:focus,input[type="number"]:focus,input[type="date"]:focus,input[type="search"]:focus,input[type="time"]:focus,input[type="tel"]:focus,select:focus,textarea:focus{outline:2px solid var(--ds-accent);outline-offset:2px;border-color:var(--ds-accent)}
 input:disabled,select:disabled,textarea:disabled{background:var(--gd-surface-3);color:var(--gd-text-muted);cursor:not-allowed}
 select:not([multiple]){padding-right:38px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center}
 #teacherGrade,#teacherStrand{width:100%;min-height:50px;padding:12px 42px 12px 14px;border:1px solid var(--line);border-radius:12px;background-color:var(--field);background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 19px) 50%,calc(100% - 13px) 50%;background-repeat:no-repeat;background-size:6px 6px;color:var(--ink);font:inherit;cursor:pointer;transition:border-color .15s,box-shadow .15s}
-#teacherGrade:focus,#teacherStrand:focus{outline:none;border-color:var(--gd-primary);box-shadow:var(--gd-ring)}
-:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:2px solid var(--gd-primary);outline-offset:2px}
+#teacherGrade:focus,#teacherStrand:focus{outline:2px solid var(--ds-accent);outline-offset:2px;border-color:var(--ds-accent)}
+:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
 .pw{position:relative}.pw button{position:absolute;right:6px;top:50%;transform:translateY(-50%);padding:6px 10px;border:0;border-radius:999px;background:var(--gd-surface-3);color:var(--gd-text-secondary);font:inherit;font-size:.8rem;font-weight:600;cursor:pointer}
 .pw button:hover{background:var(--gd-primary-soft);color:var(--gd-primary)}
 .err,.notice.error{color:var(--gd-danger);font-size:.8rem;font-weight:600}
@@ -1889,8 +1889,8 @@ html[data-performance-mode="on"] *,html[data-performance-mode="on"] *::before,ht
 .student-form{padding:8px 24px 24px}
 .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
 .form-field.full{grid-column:1/-1}
-.form-field input,.form-field select,.form-field textarea{width:100%;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:12px;padding:11px 12px}
-.form-field input:focus,.form-field select:focus,.form-field textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 4px var(--soft)}
+.form-field input,.form-field select,.form-field textarea{width:100%;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--ds-border);border-radius:var(--ds-radius-control);padding:11px 12px}
+.form-field input:focus,.form-field select:focus,.form-field textarea:focus{outline:2px solid var(--ds-accent);outline-offset:2px;border-color:var(--ds-accent)}
 .form-field label{margin-top:12px}
 .form-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
 .form-actions .btn{width:auto;min-width:130px;margin:0;padding:11px 16px}
@@ -3332,12 +3332,6 @@ body:not(.portal-active) #submit{
 :root[data-theme="light"] .dashboard-inline-action{
   font-family:"Inter",system-ui,sans-serif;
 }
-:root[data-theme="light"] input,
-:root[data-theme="light"] select,
-:root[data-theme="light"] textarea{
-  border-radius:12px;
-}
-
 html[data-performance="true"] .glass,
 html[data-performance="true"] .data-card,
 html[data-performance-mode="on"] .glass,
