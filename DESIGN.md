@@ -8,10 +8,10 @@ Avoid decorative gradients, glows, glass effects, and color-only status cues.
 
 ## Tokens
 
-The proposed tokens are in `assets/design-tokens.css`. They are intentionally
-not loaded or applied yet; the existing portal remains unchanged until the
-primitives phase. The Next.js interface will be addressed after the primary
-portal, without removing its existing theme behavior.
+The portal tokens live at the start of `assets/portal.css`, which is already
+served by both portal frontends. Apply them incrementally to shared primitives.
+The Next.js interface will be addressed after the primary portal, without
+removing its existing theme behavior.
 
 - Type: 12, 14, 16, 20, 25, and 31 px; use the tight, heading, and body line
   heights for their intended roles. Prefer the system font stack.
