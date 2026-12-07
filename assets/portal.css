@@ -693,8 +693,8 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .reading-assessment-controls .form-field{width:min(100%,240px);margin:0}
 .reading-assessment-controls .field-hint{margin:0 0 8px}
 .reading-assessed-date{display:block;margin-top:6px;color:var(--muted);font-size:.76rem}
-.philiri-layout{display:grid;gap:16px;margin-bottom:24px}
-.philiri-controls,.philiri-toolbar,.philiri-filter-row{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+.philiri-layout{display:grid;gap:var(--ds-space-4);margin-bottom:var(--ds-space-6)}
+.philiri-controls,.philiri-toolbar,.philiri-filter-row{display:flex;align-items:end;flex-wrap:wrap;gap:var(--ds-space-3)}
 .philiri-download{position:relative}
 .philiri-download-options{position:absolute;z-index:30;top:calc(100% + 6px);right:0;min-width:270px;padding:6px;border:1px solid var(--line,#d9dff0);border-radius:12px;background:#fff;box-shadow:0 14px 34px rgba(30,27,75,.18);display:grid;gap:4px}
 .philiri-download-options[hidden]{display:none}
@@ -704,10 +704,10 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .philiri-controls .form-field,.philiri-filter-row .form-field{min-width:min(100%,190px);flex:1}
 .philiri-controls .form-field label,.philiri-filter-row .form-field label{margin-top:0}
 .philiri-controls input,.philiri-controls select,.philiri-filter-row input,.philiri-filter-row select,.philiri-assessment-grid input,.philiri-assessment-grid select{width:100%;min-height:42px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:inherit}
-.philiri-panel{display:grid;gap:14px}
-.philiri-card{padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--card);box-shadow:var(--shadow)}
-.philiri-card h2{margin:0 0 12px;font-size:1.05rem}
-.philiri-card h3{margin:18px 0 10px;font-size:.95rem}
+.philiri-panel{display:grid;gap:var(--ds-space-4)}
+.philiri-card{padding:var(--ds-space-6);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface);box-shadow:none}
+.philiri-card h2{margin:0 0 var(--ds-space-3);color:var(--ds-text);font-size:var(--ds-type-base);line-height:var(--ds-leading-heading)}
+.philiri-card h3{margin:var(--ds-space-4) 0 var(--ds-space-2);color:var(--ds-text);font-size:var(--ds-type-sm);line-height:var(--ds-leading-heading)}
 .philiri-assessment-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
 .philiri-assessment-grid .form-field label{margin-top:0}
 .philiri-computed{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
@@ -726,10 +726,10 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .philiri-level-summary{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
 .philiri-cycle-level{padding:3px 7px;border-radius:999px;font-size:.7rem;font-weight:700;white-space:nowrap}
 .philiri-summary-legend{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;color:var(--muted);font-size:.78rem}
-.philiri-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.philiri-metric{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-.philiri-metric span{display:block;color:var(--muted);font-size:.8rem}
-.philiri-metric strong{display:block;margin-top:5px;font-size:1.45rem}
+.philiri-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--ds-space-3)}
+.philiri-metric{padding:var(--ds-space-4);border:1px solid var(--ds-border);border-radius:var(--ds-radius-surface);background:var(--ds-surface)}
+.philiri-metric span{display:block;color:var(--ds-muted);font-size:var(--ds-type-sm);line-height:var(--ds-leading-body)}
+.philiri-metric strong{display:block;margin-top:var(--ds-space-1);color:var(--ds-text);font-size:var(--ds-type-xl);line-height:var(--ds-leading-heading);font-variant-numeric:tabular-nums}
 .philiri-chart{display:grid;gap:8px}
 .philiri-chart-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(120px,3fr) auto;align-items:center;gap:9px;font-size:.8rem}
 .philiri-chart-track{height:14px;overflow:hidden;border-radius:999px;background:var(--field)}
@@ -742,7 +742,7 @@ html[data-theme="navy-gold"] .sidebar .nav-link[aria-current="page"]{border-colo
 .philiri-print-header{display:none}
 .philiri-print-only{display:none}
 @media (max-width:760px){
-  .philiri-card{padding:14px}
+  .philiri-card{padding:var(--ds-space-4)}
   .philiri-controls,.philiri-filter-row{align-items:stretch;flex-direction:column}
   .philiri-controls .form-field,.philiri-filter-row .form-field{width:100%;min-width:0}
   .philiri-chart-row{grid-template-columns:minmax(90px,1fr) minmax(90px,2fr) auto}
