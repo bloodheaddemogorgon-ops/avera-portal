@@ -99,6 +99,10 @@
   --ds-muted: color-mix(in srgb, var(--muted) 90%, #000);
 }
 
+:root[data-theme="nord"] {
+  --ds-danger: color-mix(in srgb, var(--err) 85%, #000);
+}
+
 :root{
   --bg:#f5f7fb;
   --card:#fff;
@@ -2132,15 +2136,15 @@ body:not(.portal-active) #authCard .tabs{
   gap:4px;
   margin:0 0 24px;
   padding:5px;
-  border:1px solid var(--line);
-  border-radius:13px;
-  background:var(--field);
+  border:1px solid var(--ds-border);
+  border-radius:var(--ds-radius-control);
+  background:var(--ds-bg);
 }
 body:not(.portal-active) #authCard .tab{
   min-height:42px;
   padding:8px 12px;
   border:0;
-  border-radius:9px;
+  border-radius:var(--ds-radius-control);
   font-size:.9rem;
   transition:background .18s,color .18s,box-shadow .18s;
 }
@@ -2148,34 +2152,37 @@ body:not(.portal-active) #authCard .auth-step-label{
   display:inline-flex;
   width:max-content;
   margin:0 0 10px;
-  padding:5px 10px;
-  border:1px solid color-mix(in srgb,var(--gd-primary) 16%,var(--gd-border));
-  border-radius:999px;
-  background:var(--gd-primary-soft);
-  color:var(--gd-primary);
-  font-size:.72rem;
-  font-weight:800;
-  letter-spacing:.09em;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--ds-muted);
+  font-size:var(--ds-type-xs);
+  font-weight:600;
   line-height:1.3;
-  text-transform:uppercase;
 }
 body:not(.portal-active) #authCard .auth-mode-heading{margin:0 0 8px}
 body:not(.portal-active) #authCard .auth-mode-heading h2{margin:0;font-size:1.05rem;line-height:1.3}
 body:not(.portal-active) #authCard .auth-mode-heading p{margin:3px 0 0;color:var(--muted);font-size:.78rem}
 body:not(.portal-active) #authCard .tab[aria-selected="true"]{
-  background:var(--card);
-  color:var(--ink);
-  box-shadow:0 1px 4px color-mix(in srgb,var(--ink) 12%,transparent);
+  border-bottom:2px solid var(--ds-accent);
+  background:var(--ds-surface);
+  color:var(--ds-text);
+  box-shadow:none;
 }
+body:not(.portal-active) #authCard .tab:hover:not([aria-selected="true"]):not(:disabled){background:var(--ds-surface);color:var(--ds-text)}
+body:not(.portal-active) #authCard .tab:focus-visible{outline:2px solid var(--ds-accent);outline-offset:2px}
+body:not(.portal-active) #authCard .tab:disabled{opacity:.6;cursor:not-allowed}
 body:not(.portal-active) #authCard label{margin:16px 0 7px;font-size:.82rem}
 body:not(.portal-active) #authCard input,
 body:not(.portal-active) #authCard #teacherGrade,
 body:not(.portal-active) #authCard #teacherStrand{
   min-height:48px;
-  border-radius:11px;
+  border-color:color-mix(in srgb,var(--ds-text) 55%,var(--ds-surface));
+  border-radius:var(--ds-radius-control);
 }
-body:not(.portal-active) #authCard #submit{min-height:50px;margin-top:24px;border-radius:12px}
-body:not(.portal-active) #authCard .hint{line-height:1.55}
+body:not(.portal-active) #authCard #submit{min-height:50px;margin-top:24px;border-radius:var(--ds-radius-control)}
+body:not(.portal-active) #authCard .hint{color:var(--ds-muted);line-height:1.55}
+body:not(.portal-active) #authCard .err{color:var(--ds-danger)}
 .portal-view{background:var(--bg)}
 .app-shell{min-height:100svh}
 .sidebar{
@@ -3008,8 +3015,6 @@ body:not(.portal-active) .card{
   border-radius:24px;
   background:rgba(255,255,255,.82);
   box-shadow:0 24px 70px rgba(15,23,42,.12);
-  backdrop-filter:saturate(150%) blur(18px);
-  -webkit-backdrop-filter:saturate(150%) blur(18px);
   padding:30px;
 }
 body:not(.portal-active) #authCard{
@@ -3025,18 +3030,16 @@ body:not(.portal-active) #authCard #auth{
   background:color-mix(in srgb,var(--card) 84%,var(--soft));
 }
 body:not(.portal-active) .card::before{
-  height:3px;
-  border-radius:24px 24px 0 0;
-  background:linear-gradient(90deg,#6366f1,#8b5cf6);
+  content:none;
 }
 .auth-mode-heading h2{
   margin:3px 0 5px;
-  font-family:"Inter",system-ui,sans-serif;
+  font-family:var(--ds-font-display);
   font-size:1.45rem;
   letter-spacing:-.035em;
 }
 .auth-mode-heading p{
-  color:#64748b;
+  color:var(--ds-muted);
 }
 body:not(.portal-active) .tabs{
   display:grid;
@@ -3044,30 +3047,31 @@ body:not(.portal-active) .tabs{
   gap:4px;
   margin:20px 0 16px;
   padding:4px;
-  border:1px solid #e2e8f0;
-  border-radius:14px;
-  background:#f8fafc;
+  border:1px solid var(--ds-border);
+  border-radius:var(--ds-radius-control);
+  background:var(--ds-bg);
 }
 body:not(.portal-active) .tab{
   min-height:42px;
   border:0;
-  border-radius:10px;
-  color:#64748b;
-  font-family:"Inter",system-ui,sans-serif;
+  border-radius:var(--ds-radius-control);
+  color:var(--ds-muted);
+  font-family:var(--ds-font-body);
   font-size:.88rem;
   text-align:center;
 }
 body:not(.portal-active) .tab[aria-selected="true"]{
   border:0;
-  background:#fff;
-  box-shadow:0 5px 16px rgba(15,23,42,.08);
-  color:#4f46e5;
+  border-bottom:2px solid var(--ds-accent);
+  background:var(--ds-surface);
+  box-shadow:none;
+  color:var(--ds-text);
 }
 body:not(.portal-active) label{
   margin:12px 0 7px;
-  color:#475569;
-  font-family:"Inter",system-ui,sans-serif;
-  font-size:.78rem;
+  color:var(--ds-text);
+  font-family:var(--ds-font-body);
+  font-size:var(--ds-type-sm);
   font-weight:700;
 }
 body:not(.portal-active) input:not([type]),
@@ -3076,30 +3080,33 @@ body:not(.portal-active) input[type="password"],
 body:not(.portal-active) select,
 body:not(.portal-active) textarea{
   min-height:48px;
-  border:1px solid #e2e8f0;
-  border-radius:12px;
-  background:rgba(248,250,252,.92);
-  color:#0f172a;
-  font-family:"Inter",system-ui,sans-serif;
-  box-shadow:0 1px 2px rgba(15,23,42,.02);
+  border:1px solid var(--ds-border);
+  border-radius:var(--ds-radius-control);
+  background:var(--ds-surface);
+  color:var(--ds-text);
+  font-family:var(--ds-font-body);
+  box-shadow:none;
 }
 body:not(.portal-active) input:focus,
 body:not(.portal-active) select:focus,
 body:not(.portal-active) textarea:focus{
-  border-color:#6366f1;
-  box-shadow:0 0 0 4px rgba(99,102,241,.11);
+  border-color:var(--ds-accent);
+  box-shadow:none;
 }
+body:not(.portal-active) .pw input{padding-right:64px}
 body:not(.portal-active) .pw button{
-  border-radius:999px;
-  background:#eef2ff;
-  color:#4f46e5;
+  border-radius:var(--ds-radius-control);
+  background:var(--ds-bg);
+  color:var(--ds-text);
 }
+body:not(.portal-active) .pw button:hover{background:var(--ds-border);color:var(--ds-text)}
 body:not(.portal-active) #submit{
   min-height:50px;
-  border-radius:12px;
-  background:linear-gradient(135deg,#6366f1,#7c3aed);
-  box-shadow:0 12px 24px rgba(99,102,241,.22);
-  font-family:"Inter",system-ui,sans-serif;
+  border-radius:var(--ds-radius-control);
+  background:var(--ds-accent);
+  color:var(--ds-on-accent);
+  box-shadow:none;
+  font-family:var(--ds-font-body);
 }
 
 :root[data-theme="light"] .sidebar,
