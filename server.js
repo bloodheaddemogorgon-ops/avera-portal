@@ -3897,7 +3897,7 @@ function createServer(options = {}) {
   const curriculumDatabaseCandidates = [
     path.join(__dirname, "grade5_all_subjects.sqlite"),
     path.join(__dirname, "Grade 5 all-subjects SQLite database.sqlite"),
-  ];
+  ].map((candidate) => candidate.replace(/([\\/])app\.asar([\\/])/, "$1app.asar.unpacked$2"));
   const curriculumDatabasePath = options.curriculumDatabasePath
     || process.env.CURRICULUM_DATABASE_PATH
     || curriculumDatabaseCandidates.find((candidate) => fileSystem.existsSync(candidate))
@@ -13071,6 +13071,15 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
             sendJson(response, 200, {
               status: "empty",
               message: "No curriculum competencies are available for this subject, term, and week.",
+              records: [],
+            });
+            return;
+          }
+          if (error instanceof CurriculumUnavailableError) {
+            console.error("Curriculum database request failed:", error.cause || error);
+            sendJson(response, 200, {
+              status: "empty",
+              message: "Curriculum data is temporarily unavailable. Enter the lesson/topic manually.",
               records: [],
             });
             return;

@@ -1,5 +1,10 @@
 # GraceDesk Changelog
 
+## v1.0.77
+
+### Highlights
+- Fixed "Could not load the selected week's competency" in the lesson plan: the curriculum database is now bundled with the installed app, and the lesson form falls back to manual entry if it is unavailable.
+
 ## v1.0.76
 
 ### Highlights

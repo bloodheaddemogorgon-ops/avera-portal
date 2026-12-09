@@ -1824,9 +1824,7 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Tarpapel Maker now has common banner sizes, drag-and-drop pictures, remembered settings, and a Reset button.",
-      "E-Class can fill blank Grade 5 scores from a Term Grade and shows a provisional Initial Grade for incomplete rows.",
-      "Student details now show saved PHIL-IRI reading history.",
+      "Fixed lesson plan competencies failing to load in the installed app.",
     ],
   );
 });
@@ -11409,6 +11407,17 @@ test("curriculum API requires a teacher session and filters the private SQLite s
   assert.equal(competencies.week_number, 2);
   assert.ok(competencies.records.some((record) => record.learning_competency === "Range competency"));
   assert.ok(competencies.records.some((record) => record.topic === "Number Sense"));
+  await fs.rename(curriculumDatabasePath, `${curriculumDatabasePath}.away`);
+  const unavailableResponse = await request("/api/teacher-calendar/competencies", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ date: "2026-06-22", gradeLevel: 5, subject: "Mathematics 5", week: 2 }),
+  });
+  await fs.rename(`${curriculumDatabasePath}.away`, curriculumDatabasePath);
+  assert.equal(unavailableResponse.status, 200);
+  const unavailable = await unavailableResponse.json();
+  assert.equal(unavailable.status, "empty");
+  assert.deepEqual(unavailable.records, []);
   const suspension = await request("/api/teacher-calendar/events", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

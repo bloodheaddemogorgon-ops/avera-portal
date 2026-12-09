@@ -1,6 +1,6 @@
 {
   "name": "grade5-class-portal",
-  "version": "1.0.76",
+  "version": "1.0.77",
   "private": true,
   "description": "Grade 5 Class Portal desktop application",
   "main": "desktop/main.js",
@@ -69,6 +69,9 @@
       }
     ],
     "productName": "GraceDesk",
+    "asarUnpack": [
+      "Grade 5 all-subjects SQLite database.sqlite"
+    ],
     "directories": {
       "output": "release"
     },
@@ -111,6 +114,7 @@
       "!grade5-portal-database.xlsx",
       "!PROJECT_ANALYSIS.md",
       "!*.sqlite*",
+      "Grade 5 all-subjects SQLite database.sqlite",
       "!*.profiles/**",
       "!*.profiles.school-logos/**",
       "!.env*",
