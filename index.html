@@ -1854,11 +1854,11 @@
                   <p>Developer changes included in this version of GraceDesk.</p>
                 </div>
                 <div class="settings-card-body">
-                  <p class="developer-update-meta">Version 1.0.75</p>
+                  <p class="developer-update-meta">Version 1.0.76</p>
                   <ul class="developer-update-list">
-                    <li>Added separate BOSY and EOSY nutritional measurements, saved assessment dates, and cycle-specific SF8 exports.</li>
-                    <li>Added school-year absence summaries to student details, with monthly filtering and saved reasons.</li>
-                    <li>Added an A4 PDF download for the MPS summary and refreshed portal navigation, sign-in, and report controls.</li>
+                    <li>Tarpapel Maker now has common banner sizes, drag-and-drop pictures, remembered settings, and a Reset button.</li>
+                    <li>E-Class can fill blank Grade 5 scores from a Term Grade and shows a provisional Initial Grade for incomplete rows.</li>
+                    <li>Student details now show saved PHIL-IRI reading history.</li>
                   </ul>
                 </div>
               </section>
@@ -1889,11 +1889,12 @@
                         <span class="tarpaulin-image-name" id="tarpaulinImageName">No picture selected</span>
                         <button class="tarpaulin-remove-image" id="removeTarpaulinImage" type="button" hidden>Remove</button>
                       </div>
-                      <p class="field-hint">Your picture stays on this device and is included in the exported design.</p>
+                      <p class="field-hint">You can also drag a picture onto the live preview. Your picture stays on this device and is included in the exported design.</p>
                       <p class="tarpaulin-notice" id="tarpaulinNotice" role="status" aria-live="polite" hidden></p>
                     </section>
                     <section class="tarpaulin-control-section" aria-labelledby="tarpaulinSizeHeading">
                       <h3 id="tarpaulinSizeHeading">Banner size</h3>
+                      <div class="tool-field"><label for="tarpaulinPreset">Common sizes</label><select id="tarpaulinPreset"><option value="custom">Custom size</option><option value="61x91">2 × 3 ft (61 × 91 cm)</option><option value="91x122">3 × 4 ft (91 × 122 cm)</option><option value="61x183">2 × 6 ft (61 × 183 cm)</option><option value="91x183">3 × 6 ft (91 × 183 cm)</option><option value="122x183">4 × 6 ft (122 × 183 cm)</option><option value="91x244">3 × 8 ft (91 × 244 cm)</option><option value="122x244">4 × 8 ft (122 × 244 cm)</option><option value="100x300">100 × 300 cm (3 m wide)</option></select></div>
                       <div class="tarpaulin-dimensions">
                         <div class="tool-field"><label for="tarpaulinWidth">Width <span id="tarpaulinWidthUnit">(cm)</span></label><input id="tarpaulinWidth" type="number" min="1" max="1000" step="any" value="300" inputmode="decimal"></div>
                         <div class="tool-field"><label for="tarpaulinHeight">Height <span id="tarpaulinHeightUnit">(cm)</span></label><input id="tarpaulinHeight" type="number" min="1" max="1000" step="any" value="100" inputmode="decimal"></div>
@@ -1918,6 +1919,7 @@
                   </div>
                   <div class="settings-card-body tool-actions" id="tarpaulinActions">
                     <button class="btn ghost" id="downloadTarpaulinPdf" type="button">Download PDF</button>
+                    <button class="btn ghost" id="resetTarpaulin" type="button">Reset settings</button>
                   </div>
                 </section>
                 <div class="tarpaulin-resize-handle" id="tarpaulinResizeHandle" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize tarpaulin controls and live preview" aria-valuemin="280" aria-valuemax="1200" aria-valuenow="320" aria-valuetext="320 pixels for controls" title="Drag to resize, or use the arrow keys"><span aria-hidden="true">⋮</span></div>

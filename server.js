@@ -8699,6 +8699,42 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
     }
   }
 
+  async function getStudentPhilIriHistory(session, studentId) {
+    return serializeWorkbook(async () => {
+      const workbook = await readDatabaseWorkbook();
+      const { sheet: students, columns: studentColumns } = getStudentSheet(workbook);
+      findOwnedStudent(students, studentColumns, session, studentId);
+      const { sheet, columns } = getPhilIriAssessmentSheet(workbook);
+      const assessments = new Map();
+      for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber += 1) {
+        const row = sheet.getRow(rowNumber);
+        if (cellText(row.getCell(columns.studentId).value) !== studentId
+          || cellText(row.getCell(columns.classId).value) !== session.classId
+          || cellText(row.getCell(columns.teacherUserId).value) !== session.userId) continue;
+        const period = cellText(row.getCell(columns.period).value);
+        const assessmentType = cellText(row.getCell(columns.assessmentType).value);
+        const language = cellText(row.getCell(columns.language).value);
+        if (!READING_PERIODS.includes(period) || !PHILIRI_ASSESSMENT_TYPES.includes(assessmentType)
+          || !READING_LANGUAGES.includes(language)) continue;
+        assessments.set(`${period}\0${assessmentType}\0${language}`, {
+          period,
+          assessmentType,
+          language,
+          readingLevel: cellText(row.getCell(columns.level).value),
+          assessedDate: isoDateCellText(row.getCell(columns.assessed).value),
+          data: parsePhilIriData(row.getCell(columns.data).value, rowNumber),
+        });
+      }
+      return {
+        studentId,
+        assessments: [...assessments.values()].sort((a, b) =>
+          b.assessedDate.localeCompare(a.assessedDate)
+          || READING_PERIODS.indexOf(b.period) - READING_PERIODS.indexOf(a.period)
+          || PHILIRI_ASSESSMENT_TYPES.indexOf(b.assessmentType) - PHILIRI_ASSESSMENT_TYPES.indexOf(a.assessmentType)),
+      };
+    });
+  }
+
   async function getPhilIriAssessmentSummary(session, period, assessmentType, schoolWide = false) {
     if (!READING_PERIODS.includes(period)) {
       throw new HttpError(400, "Choose BOSY, MOSY, or EOSY for the assessment period.");
@@ -13689,6 +13725,13 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
           url.searchParams.get("assessmentType") || "Pretest",
           url.searchParams.get("scope") === "school",
         ));
+        return;
+      }
+
+      const studentPhilIriMatch = url.pathname.match(/^\/api\/students\/([^/]+)\/phil-iri$/);
+      if (request.method === "GET" && studentPhilIriMatch) {
+        const session = requireTeacherSession(request);
+        sendJson(response, 200, await getStudentPhilIriHistory(session, decodeURIComponent(studentPhilIriMatch[1])));
         return;
       }
 

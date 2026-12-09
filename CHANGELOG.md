@@ -1,5 +1,15 @@
 # GraceDesk Changelog
 
+## v1.0.76
+
+### Highlights
+- Tarpapel Maker: added common banner size presets, drag-and-drop pictures, remembered settings, a Reset button, and a pinned Download PDF bar.
+- E-Class: added automatic score filling from a Term Grade for Grade 5 blank cells, and provisional Initial Grade / Term Grade for incomplete rows.
+- Student details now show saved PHIL-IRI reading history, and the page layout CSS was consolidated.
+
+### Reliability and stability
+- Fixed the provisional E-Class grade calculation so it reuses the computed initial grade.
+
 ## v1.0.75
 
 ### Highlights

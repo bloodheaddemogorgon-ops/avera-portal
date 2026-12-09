@@ -257,6 +257,79 @@ test("student absence card filters saved dates and reasons by school-year month"
   assert.equal(failed.children[1].textContent, "Unable to load absence summary: Dates required");
 });
 
+test("student reading card presents saved PHIL-IRI results and handles empty and failed loads", async () => {
+  const script = normalizeSource(await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"));
+  const loader = script.match(/async function loadStudentPhilIriProgress\(student,section\)\{[\s\S]*?\n  \}/);
+  assert.ok(loader);
+  function element(tag) {
+    return {
+      tag, children: [], textContent: "", classList: { add() {} },
+      setAttribute() {},
+      append(...children) { this.children.push(...children); },
+      appendChild(child) { this.children.push(child); },
+      replaceChildren() { this.children = []; this.textContent = ""; },
+    };
+  }
+  let response = {
+    studentId: "student-1",
+    assessments: [{
+      language: "English", period: "EOSY", assessmentType: "Posttest", assessedDate: "2026-03-20",
+      data: {
+        gst: { score: 0, totalItems: 20, percentageScore: 0, passed: false },
+        individualized: { "Oral Reading": { readingLevel: "Instructional", accuracyPercentage: 90, comprehensionPercentage: 60, wordsPerMinute: 70 } },
+        intervention: { progressNotes: "<script>unsafe</script>" },
+        autoScoring: { gstScore: 10, gstTotalItems: 20, gstStatus: "INDIVIDUAL ASSESSMENT", modeResults: {
+          "Listening Comprehension": { readingLevel: "Independent", comprehension: 0.8, wordsPerMinute: null },
+        } },
+      },
+    }, {
+      language: "English", period: "BOSY", assessmentType: "Pretest", assessedDate: "",
+      readingLevel: "Instructional",
+      data: { autoScoring: { gstScore: 14, gstTotalItems: 20, gstStatus: "PASS GST", passed: true, modeResults: {} } },
+    }],
+  };
+  const context = {
+    document: { createElement: element },
+    api: async (url) => {
+      assert.equal(url, "/api/students/student-1/phil-iri");
+      if (response instanceof Error) throw response;
+      return response;
+    },
+  };
+  vm.runInNewContext(loader[0], context);
+  const section = element("section");
+  await context.loadStudentPhilIriProgress({ id: "student-1" }, section);
+  const content = section.children[2];
+  const english = content.children[0];
+  const filipino = content.children[1];
+  assert.equal(english.children[0].textContent, "English");
+  assert.equal(english.children[1].open, true);
+  assert.equal(english.children[2].open, false);
+  assert.equal(filipino.children[1].textContent, "No Filipino assessment has been saved yet.");
+  const body = english.children[1].children[1];
+  const text = (node) => [node.textContent, ...node.children.map(text)].join(" ");
+  assert.match(text(body), /0\/20 · 0% · Individual assessment needed/);
+  assert.match(text(body), /90% accuracy · 60% comprehension · 70 words per minute/);
+  assert.match(text(body), /Listening Comprehension · Auto-scoring/);
+  assert.match(text(body), /80% comprehension/);
+  assert.match(text(body), /<script>unsafe<\/script>/);
+  assert.match(text(english.children[2]), /Reading level:  Not recorded for this screening/);
+  assert.doesNotMatch(text(english.children[2]), /Instructional/);
+
+  response = { studentId: "student-1", assessments: [] };
+  const empty = element("section");
+  await context.loadStudentPhilIriProgress({ id: "student-1" }, empty);
+  assert.match(empty.children[2].textContent, /No PHIL-IRI assessments/);
+  response = new Error("Please sign in again");
+  const failed = element("section");
+  await context.loadStudentPhilIriProgress({ id: "student-1" }, failed);
+  assert.equal(failed.children[2].textContent, "Unable to load reading progress: Please sign in again");
+  response = { studentId: "other", assessments: [] };
+  const mismatch = element("section");
+  await context.loadStudentPhilIriProgress({ id: "student-1" }, mismatch);
+  assert.match(mismatch.children[2].textContent, /invalid reading summary/);
+});
+
 test("sidebar stays open after navigation and toggle controls its state", async () => {
   const [html, script, styles] = await Promise.all([
     fs.readFile(path.join(__dirname, "..", "index.html"), "utf8"),

@@ -1824,9 +1824,9 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Added separate BOSY and EOSY nutritional measurements, saved assessment dates, and cycle-specific SF8 exports.",
-      "Added school-year absence summaries to student details, with monthly filtering and saved reasons.",
-      "Added an A4 PDF download for the MPS summary and refreshed portal navigation, sign-in, and report controls.",
+      "Tarpapel Maker now has common banner sizes, drag-and-drop pictures, remembered settings, and a Reset button.",
+      "E-Class can fill blank Grade 5 scores from a Term Grade and shows a provisional Initial Grade for incomplete rows.",
+      "Student details now show saved PHIL-IRI reading history.",
     ],
   );
 });
@@ -4117,6 +4117,43 @@ test("student absence summary is school-year scoped and includes saved reasons",
   assert.deepEqual((await otherStudent.json()).absences, []);
   assert.equal((await fetch(url)).status, 401);
   assert.equal((await fetch(url, { headers: { Cookie: otherCookie } })).status, 404);
+  const readingUrl = `${baseUrl}/api/students/${encodeURIComponent(students[0].id)}/phil-iri`;
+  assert.equal((await fetch(readingUrl)).status, 401);
+  assert.equal((await fetch(readingUrl, { headers: { Cookie: otherCookie } })).status, 404);
+  const emptyReading = await fetch(readingUrl, { headers: { Cookie: cookie } });
+  assert.equal(emptyReading.status, 200);
+  assert.deepEqual(await emptyReading.json(), { studentId: students[0].id, assessments: [] });
+  async function saveReading(studentId, overrides) {
+    const saved = await fetch(`${baseUrl}/api/phil-iri/auto-scoring`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        studentId, period: "BOSY", assessmentType: "Pretest", language: "English",
+        assessmentMode: "Oral Reading", assessedDate: "2026-10-01", gstScore: 10,
+        totalWords: 100, miscues: 10, timeSeconds: 60, comprehensionCorrect: 6, comprehensionTotal: 10,
+        ...overrides,
+      }),
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+  }
+  await saveReading(students[0].id, {});
+  await saveReading(students[0].id, {
+    assessmentMode: "Listening Comprehension", totalWords: "", miscues: "", timeSeconds: "",
+  });
+  await saveReading(students[0].id, {
+    period: "MOSY", assessmentType: "Posttest", language: "Filipino", assessedDate: "2026-10-02",
+  });
+  await saveReading(students[1].id, {});
+  const reading = await (await fetch(readingUrl, { headers: { Cookie: cookie } })).json();
+  assert.equal(reading.studentId, students[0].id);
+  assert.equal(reading.assessments.length, 2);
+  assert.deepEqual(reading.assessments.map(({ period, language }) => [period, language]), [
+    ["MOSY", "Filipino"], ["BOSY", "English"],
+  ]);
+  assert.equal(reading.assessments[0].assessmentType, "Posttest");
+  assert.equal(reading.assessments[1].data.autoScoring.gstScore, 10);
+  assert.equal(reading.assessments[1].data.autoScoring.modeResults["Oral Reading"].readingLevel, "Instructional");
+  assert.equal(reading.assessments[1].data.autoScoring.modeResults["Listening Comprehension"].readingLevel, "Instructional");
   const month = await (await fetch(`${baseUrl}/api/attendance/month?month=2026-10`, {
     headers: { Cookie: cookie },
   })).json();

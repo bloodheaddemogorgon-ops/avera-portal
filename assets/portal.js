@@ -678,6 +678,157 @@
     }
   }
 
+  async function loadStudentPhilIriProgress(student,section){
+    var heading=document.createElement("h3");
+    heading.textContent="Reading progress · PHIL-IRI";
+    var intro=document.createElement("p");
+    intro.className="student-reading-intro";
+    intro.textContent="A closer look at saved reading assessments, by language and assessment period.";
+    var content=document.createElement("div");
+    content.className="student-reading-content";
+    content.setAttribute("aria-live","polite");
+    content.textContent="Loading reading results...";
+    section.append(heading,intro,content);
+    try{
+      var result=await api("/api/students/"+encodeURIComponent(student.id)+"/phil-iri");
+      if(result.studentId!==student.id||!Array.isArray(result.assessments)){
+        throw new Error("The server returned an invalid reading summary.");
+      }
+      content.replaceChildren();
+      if(!result.assessments.length){
+        content.textContent="No PHIL-IRI assessments have been saved for this learner yet.";
+        return;
+      }
+      function addLine(parent,label,value){
+        if(value===null||value===undefined||value==="")return;
+        var line=document.createElement("p");
+        var title=document.createElement("strong");
+        title.textContent=label+": ";
+        var text=document.createElement("span");
+        text.textContent=String(value);
+        line.append(title,text);
+        parent.appendChild(line);
+      }
+      function percentage(value,fraction){
+        if(typeof value!=="number"||!Number.isFinite(value))return "";
+        return String(Math.round(value*(fraction?10000:100))/100)+"%";
+      }
+      function formatDate(date){
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date||""))return "Date not recorded";
+        var parsed=new Date(date+"T00:00:00.000Z");
+        return Number.isNaN(parsed.getTime())?"Date not recorded"
+          :parsed.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
+      }
+      ["English","Filipino"].forEach(function(language){
+        var entries=result.assessments.filter(function(entry){return entry.language===language});
+        var group=document.createElement("section");
+        group.className="student-reading-language";
+        var title=document.createElement("h4");
+        title.textContent=language;
+        group.appendChild(title);
+        if(!entries.length){
+          var empty=document.createElement("p");
+          empty.className="student-reading-empty";
+          empty.textContent="No "+language+" assessment has been saved yet.";
+          group.appendChild(empty);
+        }
+        entries.forEach(function(entry,index){
+          var card=document.createElement("details");
+          card.className="student-reading-assessment";
+          card.open=index===0;
+          var summary=document.createElement("summary");
+          var description=document.createElement("span");
+          description.className="student-reading-assessment-title";
+          var name=document.createElement("strong");
+          var periodLabels={BOSY:"Beginning of school year",MOSY:"Middle of school year",EOSY:"End of school year"};
+          name.textContent=(periodLabels[entry.period]||entry.period)+" ("+entry.period+") · "+entry.assessmentType;
+          var date=document.createElement("span");
+          date.textContent=formatDate(entry.assessedDate);
+          description.append(name,date);
+          summary.appendChild(description);
+          card.appendChild(summary);
+          var body=document.createElement("div");
+          body.className="student-reading-assessment-body";
+          var data=entry.data||{};
+          if(data.assessor)addLine(body,"Assessor",data.assessor);
+          if(data.gst){
+            var gst=data.gst;
+            var gstText=String(gst.score)+"/"+String(gst.totalItems);
+            if(gst.percentageScore!==null&&gst.percentageScore!==undefined)gstText+=" · "+percentage(gst.percentageScore,false);
+            if(typeof gst.passed==="boolean")gstText+=gst.passed?" · Passed":" · Individual assessment needed";
+            addLine(body,"Group screening",gstText);
+          }
+          var auto=data.autoScoring;
+          if(auto){
+            var autoGst=auto.gstScore===null||auto.gstScore===undefined?"Not recorded":String(auto.gstScore)
+              +(auto.gstTotalItems?"/"+auto.gstTotalItems:"");
+            if(typeof auto.passed==="boolean")autoGst+=auto.passed?" · Passed":" · Individual assessment needed";
+            else if(auto.gstStatus)autoGst+=" · "+auto.gstStatus;
+            addLine(body,"Auto-scoring screening",autoGst);
+          }
+          function addMode(mode,score,source){
+            var block=document.createElement("div");
+            block.className="student-reading-mode";
+            var modeHeading=document.createElement("h5");
+            modeHeading.textContent=mode+" · "+source;
+            block.appendChild(modeHeading);
+            addLine(block,"Reading level",score.readingLevel);
+            var measures=[];
+            var accuracy=source==="Auto-scoring"?percentage(score.oralReading,true):percentage(score.accuracyPercentage,false);
+            var comprehension=source==="Auto-scoring"?percentage(score.comprehension,true):percentage(score.comprehensionPercentage,false);
+            if(mode==="Oral Reading"&&accuracy)measures.push(accuracy+" accuracy");
+            if(comprehension)measures.push(comprehension+" comprehension");
+            if(score.wordsPerMinute!==null&&score.wordsPerMinute!==undefined)measures.push(score.wordsPerMinute+" words per minute");
+            if(measures.length)addLine(block,"Results",measures.join(" · "));
+            var details=[];
+            if(score.totalWords!==null&&score.totalWords!==undefined)details.push(score.totalWords+" words");
+            if(mode==="Oral Reading"&&score.miscues!==null&&score.miscues!==undefined)details.push(score.miscues+" miscues");
+            if(score.timeSeconds!==null&&score.timeSeconds!==undefined)details.push(score.timeSeconds+" seconds");
+            var correct=source==="Auto-scoring"?score.comprehensionCorrect:score.correctAnswers;
+            var total=source==="Auto-scoring"?score.comprehensionTotal:score.totalQuestions;
+            if(correct!==null&&correct!==undefined&&total!==null&&total!==undefined)details.push(correct+"/"+total+" comprehension answers");
+            if(details.length)addLine(block,"Assessment details",details.join(" · "));
+            addLine(block,"Passage",score.passage||score.startingPassage);
+            addLine(block,"Suggested support",score.recommendedIntervention||score.intervention);
+            body.appendChild(block);
+          }
+          var individual=data.individualized||{};
+          ["Oral Reading","Silent Reading"].forEach(function(mode){
+            if(individual[mode])addMode(mode,individual[mode],"Individual assessment");
+          });
+          var modes=auto&&auto.modeResults||{};
+          ["Oral Reading","Silent Reading","Listening Comprehension"].forEach(function(mode){
+            if(modes[mode])addMode(mode,modes[mode],"Auto-scoring");
+          });
+          if(auto&&auto.readingLevel&&!Object.keys(modes).length){
+            addMode(auto.assessmentMode||"Oral Reading",auto,"Auto-scoring");
+          }
+          if(!data.gst&&!auto&&!Object.keys(individual).length&&entry.readingLevel){
+            addLine(body,"Reading level",entry.readingLevel);
+          }
+          if((data.gst||auto)&&!Object.keys(individual).length&&!(auto&&auto.readingLevel)&&!Object.keys(modes).length){
+            addLine(body,"Reading level","Not recorded for this screening.");
+          }
+          var intervention=data.intervention||{};
+          addLine(body,"Support plan",intervention.recommendedIntervention);
+          if(intervention.interventionStartDate||intervention.interventionEndDate){
+            addLine(body,"Support dates",[intervention.interventionStartDate,intervention.interventionEndDate].filter(Boolean).join(" to "));
+          }
+          addLine(body,"Areas to support",intervention.difficultyObserved);
+          addLine(body,"Progress notes",intervention.progressNotes);
+          addLine(body,"Teacher remarks",intervention.teacherRemarks);
+          if(!body.children.length)addLine(body,"Assessment","Details are not available.");
+          card.appendChild(body);
+          group.appendChild(card);
+        });
+        content.appendChild(group);
+      });
+    }catch(error){
+      content.classList.add("error");
+      content.textContent="Unable to load reading progress: "+error.message;
+    }
+  }
+
   function showStudentDetail(student){
     var view=$("studentDetailView");
     view.replaceChildren();
@@ -756,6 +907,10 @@
     absences.className="student-detail-group student-absence-card";
     view.appendChild(absences);
     loadStudentAbsences(student,absences);
+    var reading=document.createElement("section");
+    reading.className="student-detail-group student-reading-card";
+    view.appendChild(reading);
+    loadStudentPhilIriProgress(student,reading);
     setStudentListVisible(false);
     view.scrollIntoView({block:"start"});
   }
@@ -3325,6 +3480,15 @@
       recordTable.querySelectorAll("input[data-score-index]").forEach(function(input){
         input.disabled=recordLocked||Boolean(input.closest("tr")&&input.closest("tr").dataset.inactive);
       });
+      recordTable.querySelectorAll("td[data-term-grade-input]").forEach(function(cell){
+        if(recordLocked||(cell.closest("tr")&&cell.closest("tr").dataset.inactive)){
+          cell.removeAttribute("contenteditable");
+          cell.tabIndex=-1;
+        }else{
+          cell.setAttribute("contenteditable","plaintext-only");
+          cell.tabIndex=0;
+        }
+      });
       recordTable.querySelectorAll("th[data-highest-possible-score]").forEach(function(cell){
         if(recordLocked){
           cell.removeAttribute("contenteditable");
@@ -3520,6 +3684,13 @@
       eClassNotice.textContent="Could not load the student roster: "+error.message;
       return;
     }
+    var isGradeFive=false;
+    try{
+      var gradeProfile=await api("/api/teacher/profile");
+      isGradeFive=/^grade\s*5$/i.test(String(gradeProfile&&gradeProfile.grade||"").trim());
+    }catch(error){
+      isGradeFive=false;
+    }
     var eClassRecord;
     try{
       var recordQuery="?term="+encodeURIComponent(selectedTerm)
@@ -3696,6 +3867,12 @@
             ||column>=19)?"eclass-calculated-cell eclass-score-cell"+(isScoreInput?" eclass-input-cell":"")
             :"eclass-score-cell"+(isScoreInput?" eclass-input-cell":"");
           scoreCell.dataset.resultColumn=String(column);
+          if(column===25&&isGradeFive){
+            scoreCell.dataset.termGradeInput="true";
+            scoreCell.setAttribute("inputmode","numeric");
+            scoreCell.setAttribute("aria-label",student.lastName+", "+student.firstName+" term grade, editable");
+            scoreCell.title="Type a term grade to auto-fill blank scores";
+          }
           if([2,3,4,5,6,10,11,12,16,17,18].includes(column)){
             scoreCell.replaceChildren();
             var scoreInput=document.createElement("input");
@@ -3772,21 +3949,21 @@
         for(var index=startIndex;index<startIndex+count;index++){
           if(maxima[index]!==null&&maxima[index]>0)active.push(index);
         }
-        var hasEntries=active.some(function(index){return earned[index]!==null});
         var totalScore=active.reduce(function(total,index){return total+(earned[index]||0)},0);
         var totalMaximum=active.reduce(function(total,index){return total+maxima[index]},0);
-        setResult(row,totalColumn,hasEntries?rounded(totalScore):"");
-        if(active.length===0||active.some(function(index){return earned[index]===null})){
-          setResult(row,percentageColumn,"");
-          setResult(row,weightedColumn,"");
+        if(active.length===0||!anyEntry){
+          [totalColumn,percentageColumn,weightedColumn].forEach(function(column){setResult(row,column,"")});
           return {complete:false,weighted:null};
         }
+        // Blank scores count as zero for the temporary figures; the inputs stay blank.
         var percentage=totalScore/totalMaximum*100;
         var weighted=percentage*weight/100;
+        setResult(row,totalColumn,rounded(totalScore));
         setResult(row,percentageColumn,rounded(percentage));
         setResult(row,weightedColumn,rounded(weighted));
-        return {complete:true,weighted:weighted};
+        return {complete:active.every(function(index){return earned[index]!==null}),weighted:weighted};
       }
+      var anyEntry=earned.some(function(score){return score!==null});
       var written=calculateComponent(0,5,subjectWeights.written,7,8,9);
       var performance=calculateComponent(5,3,subjectWeights.performance,13,14,15);
       var examIndexes=[8,9,10];
@@ -3796,16 +3973,16 @@
       var examContributions=[];
       examIndexes.forEach(function(index,examNumber){
         var score=earned[index],maximum=maxima[index];
-        if(score===null||maximum===null||maximum<=0){
+        if(maximum===null||maximum<=0||!anyEntry){
           setResult(row,19+examNumber,"");
           return;
         }
-        var contribution=score/maximum*100*examWeights[examNumber]/100;
+        var contribution=(score||0)/maximum*100*examWeights[examNumber]/100;
         examContributions.push({examNumber:examNumber,contribution:contribution});
         setResult(row,19+examNumber,rounded(contribution));
       });
       var examPercentage=null,examWeighted=null;
-      if(examsComplete){
+      if(activeExams.length>0&&anyEntry){
         var activeWeight=activeExams.reduce(function(total,index){
           return total+examWeights[index-8];
         },0);
@@ -3818,14 +3995,20 @@
         setResult(row,22,"");
         setResult(row,23,"");
       }
-      if(written.complete&&performance.complete&&examsComplete){
+      if(written.weighted!==null&&performance.weighted!==null&&examWeighted!==null){
         var initialGrade=written.weighted+performance.weighted+examWeighted;
         setResult(row,24,rounded(initialGrade));
+      }else{
+        setResult(row,24,"");
+      }
+      var provisional=written.weighted!==null&&performance.weighted!==null&&examWeighted!==null;
+      row.dataset.gradeComplete=String(written.complete&&performance.complete&&examsComplete);
+      if(provisional){
+        // Temporary until every score is filled; only complete rows are saved.
         var grade=eClassGradeForInitial(initialGrade,gradingMethod);
         setResult(row,25,grade.termGrade);
         setResult(row,26,grade.descriptor);
       }else{
-        setResult(row,24,"");
         [25,26].forEach(function(column){setResult(row,column,"")});
       }
       return true;
@@ -3980,6 +4163,106 @@
         eClassNotice.textContent="Could not save scores for "+row.dataset.studentName+": "+error.message;
       }
     });
+    function initialGradeFromScores(earned,maxima){
+      var wwActive=[0,1,2,3,4].filter(function(index){return maxima[index]>0});
+      var ptActive=[5,6,7].filter(function(index){return maxima[index]>0});
+      var exActive=[8,9,10].filter(function(index){return maxima[index]>0});
+      if(!wwActive.length||!ptActive.length||!exActive.length)return null;
+      function percent(active){
+        return active.reduce(function(total,index){return total+earned[index]},0)
+          /active.reduce(function(total,index){return total+maxima[index]},0)*100;
+      }
+      var examWeights=[30,30,40];
+      var activeWeight=exActive.reduce(function(total,index){return total+examWeights[index-8]},0);
+      var examPercent=exActive.reduce(function(total,index){
+        return total+earned[index]/maxima[index]*examWeights[index-8];
+      },0)/activeWeight*100;
+      return percent(wwActive)*subjectWeights.written/100
+        +percent(ptActive)*subjectWeights.performance/100
+        +examPercent*subjectWeights.examinations/100;
+    }
+    function initialRangeForTermGrade(termGrade){
+      if(gradingMethod==="zero-based")return [Math.max(0,termGrade-0.5),Math.min(100,termGrade+0.49)];
+      var range=eClassTransmutationRanges.find(function(entry){return entry[2]===termGrade});
+      return range?[range[0],range[1]]:null;
+    }
+    function autoFillRowFromTermGrade(row,termGrade){
+      var inputs=Array.from(row.querySelectorAll("input[data-score-index]"));
+      var maxima=highestScoreMaxima.map(numberFromCell);
+      if(maxima.some(function(maximum){return maximum===null||maximum<=0}))return "Enter every highest possible score first.";
+      var range=initialRangeForTermGrade(termGrade);
+      if(!range)return "Enter a term grade from 60 to 100.";
+      var earned=inputs.map(function(input){return numberFromCell(input.value)});
+      var blanks=inputs.map(function(input,index){return input.value.trim()===""?index:-1}).filter(function(index){return index!==-1});
+      if(!blanks.length)return "No blank scores to fill. Existing scores were left unchanged.";
+      var span=range[1]-range[0];
+      var target=range[0]+span*(0.2+Math.random()*0.6);
+      blanks.forEach(function(index){
+        var noise=(Math.random()-0.5)*0.16;
+        earned[index]=Math.min(maxima[index],Math.max(0,Math.round(maxima[index]*(target/100+noise))));
+      });
+      for(var attempt=0;attempt<2000;attempt++){
+        var current=initialGradeFromScores(earned,maxima);
+        var rounded=Math.round((current+1e-9)*100);
+        if(rounded>=Math.round(range[0]*100)&&rounded<=Math.round(range[1]*100))break;
+        var direction=current<range[0]?1:-1;
+        var movable=blanks.filter(function(index){
+          return direction>0?earned[index]<maxima[index]:earned[index]>0;
+        });
+        if(!movable.length)break;
+        var chosen=movable[Math.floor(Math.random()*movable.length)];
+        earned[chosen]+=direction;
+      }
+      var finalGrade=eClassGradeForInitial(initialGradeFromScores(earned,maxima),gradingMethod).termGrade;
+      if(finalGrade!==String(termGrade)){
+        return "Blank scores alone cannot reach a term grade of "+termGrade+" because of the existing scores.";
+      }
+      blanks.forEach(function(index){
+        inputs[index].value=String(earned[index]);
+        inputs[index].dataset.lastValidScore=inputs[index].value;
+      });
+      return "";
+    }
+    table.addEventListener("keydown",function(event){
+      if(event.key==="Enter"&&event.target.closest("td[data-term-grade-input]")){
+        event.preventDefault();
+        event.target.blur();
+      }
+    });
+    table.addEventListener("focusin",function(event){
+      var gradeCell=event.target.closest&&event.target.closest("td[data-term-grade-input]");
+      if(gradeCell)gradeCell.dataset.before=gradeCell.textContent.trim();
+    });
+    table.addEventListener("focusout",function(event){
+      var gradeCell=event.target.closest&&event.target.closest("td[data-term-grade-input]");
+      if(!gradeCell||recordLocked)return;
+      var row=gradeCell.closest("tr[data-student-id]");
+      if(!row||row.dataset.inactive)return;
+      var text=gradeCell.textContent.trim();
+      if(text===""||text===gradeCell.dataset.before)return;
+      var termGrade=Number(text);
+      var message="";
+      if(!Number.isInteger(termGrade)||termGrade<60||termGrade>100)message="Enter a whole-number term grade from 60 to 100.";
+      else if(gradingMethod==="descriptive")message="Term grades are not used for the descriptive grading method.";
+      else message=autoFillRowFromTermGrade(row,termGrade);
+      updateStudentRow(row);
+      if(message){
+        eClassNotice.classList.add("error");
+        eClassNotice.textContent=row.dataset.studentName+": "+message;
+        return;
+      }
+      eClassDirty=true;
+      try{
+        persistStudentScores(row);
+        queueEClassDraftSave();
+        eClassNotice.classList.remove("error");
+        eClassNotice.textContent="Blank scores filled for "+row.dataset.studentName+" from term grade "+termGrade
+          +". Select Save & Lock Record to save changes.";
+      }catch(error){
+        eClassNotice.classList.add("error");
+        eClassNotice.textContent="Could not save scores for "+row.dataset.studentName+": "+error.message;
+      }
+    });
     refreshHighestScoreValues();
     Array.from(body.querySelectorAll("tr[data-student-id]")).forEach(function(row){
       if(!classId){
@@ -4046,7 +4329,7 @@
               return {
                 id:row.dataset.studentId,
                 scores:Array.from(row.querySelectorAll("input[data-score-index]")).map(function(input){return input.value.trim()}),
-                grade:row.cells[25].textContent.trim()
+                grade:row.dataset.gradeComplete==="true"?row.cells[25].textContent.trim():""
               };
             })
           })
@@ -13872,6 +14155,51 @@
     var tarpaulinPaperDimensions={a4:{width:210,height:297},legal:{width:215.9,height:330.2}};
     var tarpaulinPrintMarginsMm={top:25.4,right:12.7,bottom:12.7,left:25.4},tarpaulinOverlapMm=0;
     var tarpaulinSheetGridError="";
+    var tarpaulinPreset=$("tarpaulinPreset"),tarpaulinSettingsReady=false;
+    var tarpaulinSettingsKey="gradePortalTarpaulinSettings";
+    var tarpaulinDefaults={width:"300",height:"100",unit:"cm",paper:"a4",orientation:"portrait",color:"#1f5a85",fit:"cover",layout:"auto",across:"1",down:"1"};
+    function syncTarpaulinPreset(dimensions){
+      var match="custom";
+      if(dimensions){
+        Array.prototype.forEach.call(tarpaulinPreset.options,function(option){
+          var parts=option.value.split("x");
+          if(parts.length===2&&Math.abs(dimensions.widthCm-Number(parts[0]))<0.5&&Math.abs(dimensions.heightCm-Number(parts[1]))<0.5)match=option.value;
+        });
+      }
+      tarpaulinPreset.value=match;
+    }
+    function saveTarpaulinSettings(){
+      if(!tarpaulinSettingsReady)return;
+      try{
+        window.localStorage.setItem(tarpaulinSettingsKey,JSON.stringify({
+          width:bannerWidth.value,height:bannerHeight.value,unit:bannerUnit.value,paper:bannerPaperSize.value,
+          orientation:bannerOrientation.value,color:bannerColor.value,fit:bannerImageFit.value,
+          layout:bannerSheetLayout.value,across:bannerSheetsAcross.value,down:bannerSheetsDown.value
+        }));
+      }catch(error){}
+    }
+    function applyTarpaulinSettings(settings){
+      var saved=Object.assign({},tarpaulinDefaults,settings||{});
+      bannerUnit.value=saved.unit==="in"?"in":"cm";
+      previousUnit=bannerUnit.value;
+      updateDimensionUnits();
+      bannerWidth.value=saved.width;
+      bannerHeight.value=saved.height;
+      [[bannerPaperSize,saved.paper],[bannerOrientation,saved.orientation],[bannerColor,saved.color],[bannerImageFit,saved.fit],[bannerSheetLayout,saved.layout]].forEach(function(pair){
+        pair[0].value=pair[1];
+        if(pair[0].value!==pair[1])pair[0].value=pair[0].options[0].value;
+      });
+      bannerSheetsAcross.value=saved.across;
+      bannerSheetsDown.value=saved.down;
+      customSheetGrid.hidden=bannerSheetLayout.value!=="custom";
+      tarpaulinSheetGridError="";
+    }
+    function restoreTarpaulinSettings(){
+      var saved=null;
+      try{saved=JSON.parse(window.localStorage.getItem(tarpaulinSettingsKey)||"null")}catch(error){}
+      if(saved&&typeof saved==="object")applyTarpaulinSettings(saved);
+      tarpaulinSettingsReady=true;
+    }
     var tarpaulinPdfLibraryPromise=null;
     var tarpaulinPrintPageStyle=document.createElement("style");
     function tarpaulinResizeLimits(){
@@ -14292,6 +14620,8 @@
         bannerWidth.setCustomValidity("Enter a width between 1 and 1000 cm (0.39 and 393.70 in).");
         bannerHeight.setCustomValidity("Enter a height between 1 and 1000 cm (0.39 and 393.70 in).");
       }
+      syncTarpaulinPreset(dimensions);
+      saveTarpaulinSettings();
     }
     bannerUnit.addEventListener("change",function(){
       var conversion=previousUnit==="cm"&&bannerUnit.value==="in"?1/2.54:2.54;
@@ -14375,14 +14705,31 @@
       updateTarpaulinZoom();
     };
     updateTarpaulinZoom();
+    restoreTarpaulinSettings();
     updateTarpaulin();
+    tarpaulinPreset.addEventListener("change",function(){
+      var parts=tarpaulinPreset.value.split("x");
+      if(parts.length!==2)return;
+      bannerUnit.value="cm";
+      previousUnit="cm";
+      updateDimensionUnits();
+      bannerWidth.value=parts[0];
+      bannerHeight.value=parts[1];
+      bannerSheetLayout.value="auto";
+      customSheetGrid.hidden=true;
+      tarpaulinSheetGridError="";
+      updateTarpaulin();
+    });
+    $("resetTarpaulin").onclick=function(){
+      applyTarpaulinSettings(tarpaulinDefaults);
+      updateTarpaulin();
+      showTarpaulinNotice("Banner settings were reset.",false);
+    };
     $("uploadTarpaulinImage").onclick=function(){$("tarpaulinImageInput").click()};
-    $("tarpaulinImageInput").onchange=function(){
-      var file=this.files&&this.files[0];
+    function handleTarpaulinImageFile(file){
       if(!file)return;
       if(!file.type||!file.type.toLowerCase().startsWith("image/")){
         showTarpaulinNotice("Choose a supported image file.",true);
-        this.value="";
         return;
       }
       if(bannerImageUrl)URL.revokeObjectURL(bannerImageUrl);
@@ -14410,9 +14757,32 @@
         showTarpaulinNotice("This picture could not be opened. Try another image.",true);
       };
       previewImage.src=bannerImageUrl;
-      this.value="";
       updateTarpaulin();
+    }
+    $("tarpaulinImageInput").onchange=function(){
+      handleTarpaulinImageFile(this.files&&this.files[0]);
+      this.value="";
     };
+    var tarpaulinDropTarget=document.querySelector(".tarpaulin-preview-card");
+    ["dragenter","dragover"].forEach(function(name){
+      tarpaulinDropTarget.addEventListener(name,function(event){
+        if(!event.dataTransfer||Array.prototype.indexOf.call(event.dataTransfer.types||[],"Files")<0)return;
+        event.preventDefault();
+        tarpaulinDropTarget.classList.add("tarpaulin-drop-active");
+      });
+    });
+    ["dragleave","drop"].forEach(function(name){
+      tarpaulinDropTarget.addEventListener(name,function(event){
+        if(name==="dragleave"&&tarpaulinDropTarget.contains(event.relatedTarget))return;
+        tarpaulinDropTarget.classList.remove("tarpaulin-drop-active");
+      });
+    });
+    tarpaulinDropTarget.addEventListener("drop",function(event){
+      var files=event.dataTransfer&&event.dataTransfer.files;
+      if(!files||!files.length)return;
+      event.preventDefault();
+      handleTarpaulinImageFile(files[0]);
+    });
     $("removeTarpaulinImage").onclick=function(){
       if(bannerImageUrl)URL.revokeObjectURL(bannerImageUrl);
       bannerImageFile=null;
