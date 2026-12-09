@@ -1242,6 +1242,19 @@ function gradingSheetFinal(grades) {
     : null;
 }
 
+// Shared by the SF9 export and the grading sheet so both report the same General Average.
+function annualGeneralAverage(gradesByTerm, subjectKeys) {
+  const finals = subjectKeys.map((key) => gradingSheetFinal(
+    GRADE_TERMS.map((term) => {
+      const grade = gradesByTerm[term]?.[key];
+      return typeof grade === "number" && Number.isFinite(grade) ? grade : null;
+    }),
+  ));
+  return finals.length && finals.every((grade) => typeof grade === "number")
+    ? Math.round(finals.reduce((total, grade) => total + grade, 0) / finals.length)
+    : null;
+}
+
 function buildGradingSheetWorkbook({ summary, profile, males, females }) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "GraceDesk";
@@ -1355,9 +1368,7 @@ function buildGradingSheetWorkbook({ summary, profile, males, females }) {
         row.getCell(start + 3).value = gradingSheetFinal(grades);
         special.set(start + 3, { bold: true, fill: isMapehPart ? mint : soft });
       });
-      const annual = summary.generalAverageSubjects.map((key) =>
-        gradingSheetFinal(GRADE_TERMS.map((term) => student.grades[term][key])));
-      row.getCell(generalAverageColumn).value = gradingSheetFinal(annual);
+      row.getCell(generalAverageColumn).value = annualGeneralAverage(student.grades, summary.generalAverageSubjects);
       special.set(generalAverageColumn, { bold: true, fill: "FFFFF2CC", color: navy });
       for (let column = 1; column <= lastColumn; column += 1) {
         const cell = row.getCell(column);
@@ -8256,15 +8267,11 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       extraSheet.columns = [{ width: 52 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 14 }];
     }
 
-    const annualSubjectGrades = generalAverageSubjectsForGrade(teacherProfile.grade, teacherProfile.strand)
-      .map((key) => {
-        const grades = GRADE_TERMS.map((term) => studentData.grades[term][key]);
-        return grades.every((grade) => typeof grade === "number" && Number.isFinite(grade))
-          ? Math.round(grades.reduce((total, grade) => total + grade, 0) / grades.length)
-          : null;
-      });
-    if (annualSubjectGrades.length && annualSubjectGrades.every((grade) => typeof grade === "number")) {
-      const generalAverage = Math.round(annualSubjectGrades.reduce((total, grade) => total + grade, 0) / annualSubjectGrades.length);
+    const generalAverage = annualGeneralAverage(
+      studentData.grades,
+      generalAverageSubjectsForGrade(teacherProfile.grade, teacherProfile.strand),
+    );
+    if (generalAverage !== null) {
       sheet.getCell("I42").value = generalAverage;
       sheet.getCell("J42").value = generalAverage >= 75 ? "Passed" : "Failed";
     } else {
