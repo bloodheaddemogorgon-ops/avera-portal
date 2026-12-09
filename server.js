@@ -109,7 +109,6 @@ const PUBLIC_TEMPLATES_DIRECTORY = path.join(__dirname, "assets", "templates");
 const SF8_TEMPLATE_PATH = path.join(PUBLIC_TEMPLATES_DIRECTORY, "SF8.xlsx");
 const GENERATED_REPORTS_DIRECTORY = path.join(__dirname, "downloads", "generated-reports");
 const SF9_TEMPLATE_PATH = path.join(__dirname, "SF9.xlsx");
-const GRADE_SHEET_TEMPLATE_PATH = path.join(__dirname, "Grading Sheet.xlsx");
 const ECLASS_TEMPLATE_PATH = path.join(PUBLIC_TEMPLATES_DIRECTORY, "E-CLASS.xlsx");
 const RMA_TEMPLATE_PATH = path.join(PUBLIC_TEMPLATES_DIRECTORY, "RMA TEMP.xlsx");
 const MPS_TEMPLATE_PATH = path.join(__dirname, "MPS TEMPLATE.docx");
@@ -1223,6 +1222,185 @@ function sf9ReportSubjectsForGrade(grade, strand = "") {
   return subjects.sort(([leftKey], [rightKey]) =>
     (subjectOrder.get(leftKey) ?? Number.MAX_SAFE_INTEGER)
     - (subjectOrder.get(rightKey) ?? Number.MAX_SAFE_INTEGER));
+}
+
+function gradingSheetSubjects(grade, strand) {
+  return sf9ReportSubjectsForGrade(grade, strand).map(([key, label]) => ({
+    key,
+    label: ({
+      mapeh: "MAPEH",
+      musicAndArts: "Music and Arts",
+      physicalEducationAndHealth: "PE and Health",
+    })[key] || label,
+    isMapehPart: key === "musicAndArts" || key === "physicalEducationAndHealth",
+  }));
+}
+
+function gradingSheetFinal(grades) {
+  return grades.length && grades.every((grade) => typeof grade === "number")
+    ? Math.round(grades.reduce((total, grade) => total + grade, 0) / grades.length)
+    : null;
+}
+
+function buildGradingSheetWorkbook({ summary, profile, males, females }) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "GraceDesk";
+  const sheet = workbook.addWorksheet("GRADING SHEET", {
+    properties: { tabColor: { argb: "FF1F4E78" } },
+    pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  const subjects = gradingSheetSubjects(summary.grade, summary.strand);
+  const firstSubjectColumn = 3;
+  const generalAverageColumn = firstSubjectColumn + subjects.length * 4;
+  const lastColumn = generalAverageColumn;
+  const navy = "FF1F4E78";
+  const blue = "FF2F75B5";
+  const soft = "FFDDEBF7";
+  const mint = "FFE2F0D9";
+  const border = { style: "thin", color: { argb: "FFBFC9D6" } };
+  const allBorders = { top: border, left: border, bottom: border, right: border };
+  const fill = (argb) => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
+  const letter = (column) => sheet.getColumn(column).letter;
+
+  sheet.getColumn(1).width = 5;
+  sheet.getColumn(2).width = 34;
+  for (let column = firstSubjectColumn; column < generalAverageColumn; column += 1) {
+    sheet.getColumn(column).width = 8.5;
+  }
+  sheet.getColumn(generalAverageColumn).width = 14;
+
+  sheet.mergeCells(1, 1, 1, lastColumn);
+  sheet.getCell("A1").value = "CLASS GRADING SHEET";
+  sheet.getCell("A1").font = { bold: true, size: 18, color: { argb: "FFFFFFFF" } };
+  sheet.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
+  sheet.getCell("A1").fill = fill(navy);
+  sheet.getRow(1).height = 34;
+
+  const half = Math.max(5, Math.floor(lastColumn / 2));
+  const infoRows = [
+    [["Region", profile.region], ["Division", profile.division]],
+    [["School", profile.schoolName], ["School ID", profile.schoolId]],
+    [["School year", profile.schoolYear],
+      ["Grade / Section", [profile.grade, profile.section].filter(Boolean).join(" - ")]],
+  ];
+  infoRows.forEach((pair, index) => {
+    const infoRow = 3 + index;
+    [[1, 2, half - 1], [half, half + 1, lastColumn]].forEach(([labelStart, labelEnd, valueEnd], side) => {
+      const [label, value] = pair[side];
+      sheet.mergeCells(infoRow, labelStart, infoRow, labelEnd);
+      sheet.getCell(infoRow, labelStart).value = label;
+      sheet.getCell(infoRow, labelStart).font = { bold: true, color: { argb: navy } };
+      sheet.mergeCells(infoRow, labelEnd + 1, infoRow, valueEnd);
+      const valueCell = sheet.getCell(infoRow, labelEnd + 1);
+      valueCell.value = value || "";
+      valueCell.border = { bottom: { style: "thin", color: { argb: navy } } };
+    });
+  });
+
+  const headerTop = 7;
+  const headerBottom = 8;
+  sheet.mergeCells(headerTop, 1, headerBottom, 1);
+  sheet.mergeCells(headerTop, 2, headerBottom, 2);
+  sheet.getCell(headerTop, 1).value = "No.";
+  sheet.getCell(headerTop, 2).value = "LEARNER'S NAME";
+  sheet.mergeCells(headerTop, generalAverageColumn, headerBottom, generalAverageColumn);
+  sheet.getCell(headerTop, generalAverageColumn).value = "GENERAL AVERAGE";
+  const headerFills = new Map();
+  subjects.forEach(({ label, isMapehPart }, index) => {
+    const start = firstSubjectColumn + index * 4;
+    sheet.mergeCells(headerTop, start, headerTop, start + 3);
+    sheet.getCell(headerTop, start).value = label.toUpperCase();
+    headerFills.set(`${headerTop},${start}`, isMapehPart ? "FF548235" : navy);
+    ["Term 1", "Term 2", "Term 3", "Final"].forEach((term, termIndex) => {
+      sheet.getCell(headerBottom, start + termIndex).value = term;
+      headerFills.set(
+        `${headerBottom},${start + termIndex}`,
+        termIndex === 3 ? (isMapehPart ? "FF548235" : navy) : (isMapehPart ? "FF70AD47" : blue),
+      );
+    });
+  });
+  for (const headerRow of [headerTop, headerBottom]) {
+    for (let column = 1; column <= lastColumn; column += 1) {
+      const cell = sheet.getCell(headerRow, column);
+      cell.fill = fill(headerFills.get(`${headerRow},${column}`) || navy);
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: headerRow === headerBottom ? 9 : 10 };
+      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+      cell.border = allBorders;
+    }
+  }
+  sheet.getRow(headerTop).height = 24;
+  sheet.getRow(headerBottom).height = 20;
+
+  let rowNumber = headerBottom + 1;
+  const writeSection = (title, students) => {
+    sheet.mergeCells(rowNumber, 1, rowNumber, lastColumn);
+    const banner = sheet.getCell(rowNumber, 1);
+    banner.value = `${title} (${students.length})`;
+    banner.font = { bold: true, color: { argb: navy } };
+    banner.fill = fill(soft);
+    banner.alignment = { vertical: "middle", indent: 1 };
+    sheet.getRow(rowNumber).height = 20;
+    rowNumber += 1;
+    students.forEach((student, index) => {
+      const row = sheet.getRow(rowNumber);
+      const special = new Map();
+      row.getCell(1).value = index + 1;
+      row.getCell(2).value = student.name;
+      subjects.forEach(({ key, isMapehPart }, subjectIndex) => {
+        const start = firstSubjectColumn + subjectIndex * 4;
+        const grades = GRADE_TERMS.map((term) => student.grades[term][key]);
+        grades.forEach((grade, termIndex) => {
+          row.getCell(start + termIndex).value = typeof grade === "number" ? grade : null;
+        });
+        row.getCell(start + 3).value = gradingSheetFinal(grades);
+        special.set(start + 3, { bold: true, fill: isMapehPart ? mint : soft });
+      });
+      const annual = summary.generalAverageSubjects.map((key) =>
+        gradingSheetFinal(GRADE_TERMS.map((term) => student.grades[term][key])));
+      row.getCell(generalAverageColumn).value = gradingSheetFinal(annual);
+      special.set(generalAverageColumn, { bold: true, fill: "FFFFF2CC", color: navy });
+      for (let column = 1; column <= lastColumn; column += 1) {
+        const cell = row.getCell(column);
+        const style = special.get(column);
+        cell.border = allBorders;
+        cell.alignment = { horizontal: column === 2 ? "left" : "center", vertical: "middle" };
+        if (style) {
+          cell.font = { bold: true, color: { argb: style.color || "FF000000" } };
+          cell.fill = fill(style.fill);
+        } else if (column === 1) {
+          cell.font = { color: { argb: "FF7F7F7F" } };
+        } else if (index % 2) {
+          cell.fill = fill("FFF8FAFC");
+        }
+      }
+      row.height = 18;
+      rowNumber += 1;
+    });
+    rowNumber += 1;
+  };
+  writeSection("MALE LEARNERS", males);
+  writeSection("FEMALE LEARNERS", females);
+
+  sheet.addConditionalFormatting({
+    ref: `${letter(firstSubjectColumn)}${headerBottom + 1}:${letter(lastColumn)}${rowNumber - 1}`,
+    rules: [{
+      type: "cellIs",
+      operator: "between",
+      formulae: [1, 74.99],
+      style: { font: { color: { argb: "FFC00000" }, bold: true } },
+    }],
+  });
+  sheet.views = [{ state: "frozen", xSplit: 2, ySplit: headerBottom, showGridLines: false }];
+  sheet.pageSetup.printTitlesRow = `${headerTop}:${headerBottom}`;
+  sheet.pageSetup.margins = { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 };
+
+  sheet.mergeCells(rowNumber, 1, rowNumber, lastColumn);
+  const note = sheet.getCell(rowNumber, 1);
+  note.value = "Final grade = average of Terms 1-3 (rounded). General Average = average of all subjects' final grades (MAPEH counted once). Blank cells mean a grade is not yet encoded. Grades below 75 appear in red.";
+  note.font = { italic: true, size: 9, color: { argb: "FF595959" } };
+  note.alignment = { wrapText: true, vertical: "top" };
+  sheet.getRow(rowNumber).height = 28;
+  return workbook;
 }
 
 function sf9GradeLevelText(grade) {
@@ -6545,128 +6723,7 @@ function createServer(options = {}) {
     if (males.length > 50 || females.length > 50) {
       throw new HttpError(400, "The Grading Sheet template supports up to 50 male and 50 female learners.");
     }
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.readFile(GRADE_SHEET_TEMPLATE_PATH);
-    let sheet = workbook.getWorksheet("SUMMARY - FINAL GRADES");
-    if (!sheet) {
-      if (!workbook.getWorksheet("FINAL GRADES")) {
-        throw new Error('The "Grading Sheet.xlsx" template is missing its summary sheet.');
-      }
-      sheet = workbook.addWorksheet("SUMMARY - FINAL GRADES");
-      sheet.mergeCells("B1:AM1");
-      sheet.getCell("B1").value = "CLASS SUMMARY OF GRADES";
-      sheet.getCell("B1").font = { bold: true, size: 16, color: { argb: "FFFFFFFF" } };
-      sheet.getCell("B1").alignment = { horizontal: "center", vertical: "middle" };
-      sheet.getCell("B1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E78" } };
-      sheet.getRow(1).height = 28;
-      for (const [labelCell, valueRange, label] of [
-        ["B3", "G3:N3", "Region"],
-        ["P3", "R3:X3", "Division"],
-        ["Z3", "AA3:AM3", "School year"],
-        ["B5", "G5:N5", "School"],
-        ["P5", "R5:X5", "School ID"],
-        ["Z5", "AD5:AM5", "Grade / Section"],
-      ]) {
-        sheet.getCell(labelCell).value = label;
-        sheet.getCell(labelCell).font = { bold: true };
-        sheet.mergeCells(valueRange);
-      }
-      for (let index = 0; index < 8; index += 1) {
-        const start = 6 + index * 4;
-        sheet.mergeCells(7, start, 7, start + 3);
-        ["Term 1", "Term 2", "Term 3", "Final"].forEach((label, quarter) => {
-          sheet.getCell(8, start + quarter).value = label;
-        });
-      }
-      sheet.getCell("B10").value = "MALE LEARNERS";
-      sheet.getCell("B61").value = "FEMALE LEARNERS";
-      for (const rowNumber of [7, 8]) {
-        const row = sheet.getRow(rowNumber);
-        row.font = { bold: true, color: { argb: "FFFFFFFF" } };
-        row.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-        row.eachCell((cell) => {
-          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF4472C4" } };
-        });
-      }
-      for (const [column, width] of [[2, 30], [39, 16]]) {
-        sheet.getColumn(column).width = width;
-      }
-      for (let column = 6; column <= 37; column += 1) sheet.getColumn(column).width = 12;
-      sheet.views = [{ state: "frozen", ySplit: 8 }];
-      sheet.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
-    }
-    const classInfo = [
-      ["G3", profile.region],
-      ["R3", profile.division],
-      ["AA3", profile.schoolYear],
-      ["G5", profile.schoolName],
-      ["R5", profile.schoolId],
-      ["AD5", [profile.grade, profile.section].filter(Boolean).join(" - ")],
-    ];
-    classInfo.forEach(([address, value]) => {
-      sheet.getCell(address).value = value || "";
-    });
-
-    const subjectSlots = summary.subjects.slice(0, 8);
-    const subjectColumns = subjectSlots.map(({ key, label }, index) => {
-      const start = 6 + index * 4;
-      sheet.getCell(7, start).value = label.replace(/\s*\(average\)$/i, "").toUpperCase();
-      return { key, quarters: [start, start + 1, start + 2], final: start + 3 };
-    });
-    for (let index = subjectSlots.length; index < 8; index += 1) {
-      const start = 6 + index * 4;
-      for (let column = start; column < start + 4; column += 1) sheet.getColumn(column).hidden = true;
-    }
-    const extraSubjects = summary.subjects.slice(8);
-    if (extraSubjects.length) {
-      const extraSheet = workbook.addWorksheet("Additional Subjects");
-      extraSheet.addRow(["Learner", "Subject", ...GRADE_TERMS, "Average"]);
-      for (const student of summary.students) {
-        for (const { key, label } of extraSubjects) {
-          const grades = GRADE_TERMS.map((term) => student.grades[term][key]);
-          extraSheet.addRow([
-            student.name,
-            label,
-            ...grades.map((grade) => typeof grade === "number" ? grade : ""),
-            grades.every((grade) => typeof grade === "number")
-              ? Math.round(grades.reduce((total, grade) => total + grade, 0) / grades.length)
-              : "",
-          ]);
-        }
-      }
-      extraSheet.getRow(1).font = { bold: true };
-      extraSheet.views = [{ state: "frozen", ySplit: 1 }];
-      extraSheet.columns = [
-        { width: 30 }, { width: 44 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 14 },
-      ];
-    }
-    const writeStudents = (students, firstRow) => students.forEach((student, index) => {
-      const rowNumber = firstRow + index;
-      sheet.getCell(rowNumber, 2).value = student.name;
-      subjectColumns.forEach(({ key, quarters, final }) => {
-        const grades = GRADE_TERMS.map((term) => student.grades[term][key]);
-        quarters.forEach((column, quarterIndex) => {
-          sheet.getCell(rowNumber, column).value = typeof grades[quarterIndex] === "number"
-            ? grades[quarterIndex]
-            : null;
-        });
-        sheet.getCell(rowNumber, final).value = grades.every((grade) => typeof grade === "number")
-          ? Math.round(grades.reduce((total, grade) => total + grade, 0) / grades.length)
-          : null;
-      });
-      const annualSubjectGrades = summary.generalAverageSubjects.map((key) => {
-        const grades = GRADE_TERMS.map((term) => student.grades[term][key]);
-        return grades.every((grade) => typeof grade === "number")
-          ? Math.round(grades.reduce((total, grade) => total + grade, 0) / grades.length)
-          : null;
-      });
-      sheet.getCell(rowNumber, 39).value = annualSubjectGrades.length
-        && annualSubjectGrades.every((grade) => typeof grade === "number")
-        ? Math.round(annualSubjectGrades.reduce((total, grade) => total + grade, 0) / annualSubjectGrades.length)
-        : null;
-    });
-    writeStudents(males, 11);
-    writeStudents(females, 62);
+    const workbook = buildGradingSheetWorkbook({ summary, profile, males, females });
     const filenamePart = (value) => String(value || "School_Year")
       .trim()
       .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")

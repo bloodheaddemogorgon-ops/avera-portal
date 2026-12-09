@@ -3577,11 +3577,12 @@ test("Grade 3 accounts are limited to the six specified subjects", async (contex
   assert.equal(gradeSummaryExport.status, 200);
   const exportWorkbook = new ExcelJS.Workbook();
   await exportWorkbook.xlsx.load(Buffer.from(await gradeSummaryExport.arrayBuffer()));
-  const exportSheet = exportWorkbook.getWorksheet("SUMMARY - FINAL GRADES");
-  assert.equal(exportSheet.getCell("F7").value, "ENGLISH");
-  assert.equal(exportSheet.getCell("V7").value, "MAKABANSA");
-  assert.equal(exportSheet.getCell("Z7").value, "GMRC");
-  assert.equal(exportSheet.getColumn(30).hidden, true);
+  const exportSheet = exportWorkbook.getWorksheet("GRADING SHEET");
+  const exportHeaders = exportSheet.getRow(7).values;
+  assert.ok(exportHeaders.includes("ENGLISH"));
+  assert.ok(exportHeaders.includes("MAKABANSA"));
+  assert.ok(exportHeaders.includes("GMRC"));
+  assert.ok(!exportHeaders.includes("MAPEH"));
 });
 
 test("teachers can save and lock their handled subjects", async (context) => {
@@ -7871,57 +7872,54 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.match(gradingSheetResponse.headers.get("content-disposition"), /Grading_Sheet_.+\.xlsx/);
   const gradingWorkbook = new ExcelJS.Workbook();
   await gradingWorkbook.xlsx.load(Buffer.from(await gradingSheetResponse.arrayBuffer()));
-  const gradingSheet = gradingWorkbook.getWorksheet("SUMMARY - FINAL GRADES");
-  assert.ok(gradingSheet, "export preserves the project grading sheet template");
-  const sourceGradingWorkbook = new ExcelJS.Workbook();
-  await sourceGradingWorkbook.xlsx.readFile(path.join(__dirname, "..", "Grading Sheet.xlsx"));
-  const sourceGradingSheet = sourceGradingWorkbook.getWorksheet("SUMMARY - FINAL GRADES")
-    || sourceGradingWorkbook.getWorksheet("FINAL GRADES");
-  assert.ok(gradingSheet.model.merges.includes("B1:AM1"), "export adds a clearly titled portal summary sheet");
-  const preservedTemplateSheet = gradingWorkbook.getWorksheet("FINAL GRADES");
+  const gradingSheet = gradingWorkbook.getWorksheet("GRADING SHEET");
+  assert.ok(gradingSheet, "export contains the redesigned grading sheet");
+  assert.equal(gradingSheet.getCell("A1").value, "CLASS GRADING SHEET");
+  const headerValues = gradingSheet.getRow(7).values;
+  const subjectStart = (label) => headerValues.indexOf(label);
+  assert.ok(subjectStart("MUSIC AND ARTS") > 0, "export has a Music and Arts column group");
+  assert.ok(subjectStart("PE AND HEALTH") > 0, "export has a PE and Health column group");
   assert.deepEqual(
-    [...preservedTemplateSheet.model.merges].sort(),
-    [...sourceGradingSheet.model.merges].sort(),
-    "export preserves the original template worksheet",
+    gradingSheet.getRow(8).values.slice(subjectStart("MAPEH"), subjectStart("MAPEH") + 4),
+    ["Term 1", "Term 2", "Term 3", "Final"],
   );
-  assert.equal(
-    preservedTemplateSheet.getImages().length,
-    sourceGradingSheet.getImages().length,
-    "export preserves the original template images",
-  );
-  assert.equal(gradingSheet.getCell("B62").value, gradeSummary.students[0].name);
+  assert.equal(headerValues[headerValues.length - 1], "GENERAL AVERAGE");
+  let studentRow = 0;
+  gradingSheet.eachRow((row, rowNumber) => {
+    if (row.getCell(2).value === gradeSummary.students[0].name) studentRow = rowNumber;
+  });
+  assert.ok(studentRow > 8, "learner appears in the roster");
   const gradingSubjects = [
-    ["english", 6],
-    ["filipino", 10],
-    ["mathematics", 14],
-    ["science", 18],
-    ["aralingPanlipunan", 22],
-    ["epp", 26],
-    ["mapeh", 30],
-    ["gmrc", 34],
+    ["english", "ENGLISH"],
+    ["filipino", "FILIPINO"],
+    ["mathematics", "MATHEMATICS"],
+    ["science", "SCIENCE"],
+    ["aralingPanlipunan", "ARALING PANLIPUNAN"],
+    ["epp", "EPP"],
+    ["mapeh", "MAPEH"],
+    ["musicAndArts", "MUSIC AND ARTS"],
+    ["physicalEducationAndHealth", "PE AND HEALTH"],
+    ["gmrc", "GMRC"],
   ];
-  gradingSubjects.forEach(([subject, firstQuarterColumn]) => {
+  const finalOf = (subject) => Math.round(["Term 1", "Term 2", "Term 3"]
+    .map((term) => gradeSummary.students[0].grades[term][subject])
+    .reduce((total, grade) => total + grade, 0) / 3);
+  gradingSubjects.forEach(([subject, label]) => {
+    const firstQuarterColumn = subjectStart(label);
+    assert.ok(firstQuarterColumn > 0, `${label} column group exists`);
     ["Term 1", "Term 2", "Term 3"].forEach((term, quarterIndex) => {
       assert.equal(
-        gradingSheet.getCell(62, firstQuarterColumn + quarterIndex).value,
+        gradingSheet.getCell(studentRow, firstQuarterColumn + quarterIndex).value,
         gradeSummary.students[0].grades[term][subject],
-        `${subject} ${term} grade appears in the corresponding template quarter`,
+        `${subject} ${term} grade appears in the corresponding quarter`,
       );
     });
+    assert.equal(gradingSheet.getCell(studentRow, firstQuarterColumn + 3).value, finalOf(subject));
   });
-  assert.equal(
-    gradingSheet.getCell("M62").value,
-    Math.round(["Term 1", "Term 2", "Term 3"]
-      .map((term) => gradeSummary.students[0].grades[term].filipino)
-      .reduce((total, grade) => total + grade, 0) / 3),
-    "export calculates the Filipino final grade from all three terms",
-  );
   const finalSubjectGrades = ["english", "filipino", "mathematics", "science", "aralingPanlipunan", "epp", "mapeh", "gmrc"]
-    .map((subject) => Math.round(["Term 1", "Term 2", "Term 3"]
-      .map((term) => gradeSummary.students[0].grades[term][subject])
-      .reduce((total, grade) => total + grade, 0) / 3));
+    .map(finalOf);
   assert.equal(
-    gradingSheet.getCell("AM62").value,
+    gradingSheet.getCell(studentRow, headerValues.length - 1).value,
     Math.round(finalSubjectGrades.reduce((total, grade) => total + grade, 0) / finalSubjectGrades.length),
     "export calculates general average from all eight final grades",
   );
