@@ -5943,11 +5943,12 @@ function createServer(options = {}) {
       }
 
       const { sheet: studentSheet, columns: studentColumns } = getStudentSheet(workbook);
-      const passwordColumn = includeCredentials
+      const passwordColumn = publicationPreview
         ? headerColumns(studentSheet).get(normalizeHeader("Future parent access password hash"))
         : null;
       const learners = [];
       const learnersById = new Map();
+      let parentPasswordsReady = 0;
       for (let rowNumber = 2; rowNumber <= studentSheet.rowCount; rowNumber += 1) {
         const row = studentSheet.getRow(rowNumber);
         if (
@@ -5997,12 +5998,14 @@ function createServer(options = {}) {
             { label: "Section", value: cellText(row.getCell(studentColumns.section).value) },
           );
         }
+        const passwordHash = passwordColumn ? cellText(row.getCell(passwordColumn).value) : "";
+        if (publicationPreview && passwordHash) parentPasswordsReady += 1;
         if (includeCredentials) {
           learner.lrn = cellText(row.getCell(studentColumns.lrn).value);
           if (!/^\d{12}$/.test(learner.lrn)) {
             throw new HttpError(400, "Every student needs a valid 12-digit LRN before publishing.");
           }
-          learner.passwordHash = passwordColumn ? cellText(row.getCell(passwordColumn).value) || null : null;
+          learner.passwordHash = passwordHash || null;
         }
         learners.push(learner);
         learnersById.set(learner.id, learner);
@@ -6156,6 +6159,10 @@ function createServer(options = {}) {
         delete result.email;
         return { classCode: classroom.code, snapshot: result };
       }
+      if (publicationPreview) {
+        result.classCode = classroom.code;
+        result.parentPasswordsReady = parentPasswordsReady;
+      }
       return result;
     });
   }
@@ -6238,7 +6245,11 @@ function createServer(options = {}) {
         if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) {
           throw new HttpError(502, "The online service did not confirm publication. It may have succeeded; check before trying again.");
         }
-        result = { publishedAt: value, students: prepared.snapshot.learners.length };
+        result = {
+          publishedAt: value,
+          students: prepared.snapshot.learners.length,
+          parentPasswordsReady: prepared.snapshot.learners.filter((learner) => learner.passwordHash).length,
+        };
       }
     } catch (error) {
       operationError = error;

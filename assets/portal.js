@@ -15402,7 +15402,9 @@
         var result=await api("/api/parent-publishing/preview");
         var count=result.learners.length;
         notice.textContent=count+" "+(count===1?"student is":"students are")
-          +" available to prepare. No records have been uploaded.";
+          +" available to prepare. Class code: "+(result.classCode||"not set")+". "
+          +result.parentPasswordsReady+" of "+count+" have a generated parent password. "
+          +"This local check does not verify or upload online records.";
       }catch(error){
         notice.textContent="Unable to check class records: "+error.message;
         notice.classList.add("error");
@@ -15465,7 +15467,11 @@
         });
         var text=removeClass
           ?result.removed?"The published online data was cleared. Parent access has ended. Local records are unchanged.":"No online published data was found for this account and code. Local records are unchanged."
-          :result.students+" student records published. Republish after local changes.";
+          :result.students+" student records published. "+result.parentPasswordsReady+" of "+result.students
+            +" have a generated parent password in the online copy."
+            +(result.parentPasswordsReady<result.students
+              ?" Generate missing passwords in student previews, then republish."
+              :" Republish after local changes.");
         if(!result.sessionEnded)text+=" The online teacher session could not be closed.";
         show(text,!result.sessionEnded);
       }catch(error){

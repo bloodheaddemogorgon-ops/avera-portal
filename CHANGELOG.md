@@ -1,5 +1,12 @@
 # GraceDesk Changelog
 
+## v1.0.79
+
+### Parent Portal
+- Show the class code and count of generated parent passwords when checking local records.
+- Warn after publishing when students still need a parent password and the class must be republished.
+- Verify parent sign-in matches the published LRN, class code, and learner-specific password.
+
 ## v1.0.78
 
 ### Highlights

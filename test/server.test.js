@@ -4117,6 +4117,8 @@ test("parent credentials authenticate only the matching learner and are resettab
   assert.equal(preview.status, 200);
   const previewData = await preview.json();
   assert.equal(previewData.learners.length, 2);
+  assert.equal(previewData.classCode, teacher.user.classCode);
+  assert.equal(previewData.parentPasswordsReady, 1);
   assert.deepEqual(previewData.learners[0].profile.map((field) => field.label),
     ["LRN", "Last name", "First name", "Middle name", "Grade", "Section"]);
   assert.ok(previewData.learners[0].grades);
@@ -4126,7 +4128,9 @@ test("parent credentials authenticate only the matching learner and are resettab
   assert.equal(JSON.stringify(previewData).includes(first.password), false);
   const otherPreview = await fetch(previewUrl, { headers: { Cookie: otherCookie } });
   assert.equal(otherPreview.status, 200);
-  assert.deepEqual((await otherPreview.json()).learners, []);
+  const otherPreviewData = await otherPreview.json();
+  assert.deepEqual(otherPreviewData.learners, []);
+  assert.equal(otherPreviewData.parentPasswordsReady, 0);
   const publishUrl = `${baseUrl}/api/parent-publishing/publish`;
   const publication = {
     confirmed: true, projectUrl: "https://fixture.supabase.co", publicKey: "sb_publishable_test",
@@ -4151,7 +4155,9 @@ test("parent credentials authenticate only the matching learner and are resettab
   assert.equal(onlineRequests.length, 0);
   const published = await publish(publication);
   assert.equal(published.status, 200, await published.clone().text());
-  assert.deepEqual(await published.json(), { publishedAt: "2026-01-01T00:00:00Z", students: 2, sessionEnded: true });
+  assert.deepEqual(await published.json(), {
+    publishedAt: "2026-01-01T00:00:00Z", students: 2, parentPasswordsReady: 1, sessionEnded: true,
+  });
   assert.equal(onlineRequests.length, 3);
   assert.equal(onlineRequests[0].options.redirect, "error");
   assert.equal(onlineRequests[1].options.redirect, "error");
@@ -4328,11 +4334,13 @@ test("fictional teacher publication reaches the real Edge parent sign-in flow", 
     assert.equal(response.status, 201, await response.clone().text());
     return (await response.json()).student;
   };
-  const student = await add("Fictional", "123456789012");
-  const otherStudent = await add("Other", "123456789013");
+  const student = await add("Fictional", "012345678901");
+  const otherStudent = await add("Other", "012345678902");
   const credentialsUrl = `${baseUrl}/api/students/${encodeURIComponent(student.id)}/parent-credentials`;
   const generate = () => fetch(credentialsUrl, { method: "POST", headers: { Cookie: cookie } });
   const initialPassword = (await (await generate()).json()).password;
+  const otherCredentialsUrl = `${baseUrl}/api/students/${encodeURIComponent(otherStudent.id)}/parent-credentials`;
+  const otherPassword = (await (await fetch(otherCredentialsUrl, { method: "POST", headers: { Cookie: cookie } })).json()).password;
   const profile = await write("/api/teacher/profile", {
     name: "Fictional Teacher", email: "fixture@example.test", classroomNumber: "TEST-ROOM",
     grade: "Grade 5", schoolYear: "2026-2027", firstDayOfSchool: "2025-01-01", endOfSchoolYear: "2027-04-30",
@@ -4362,6 +4370,7 @@ test("fictional teacher publication reaches the real Edge parent sign-in flow", 
     "-c", `insert into parent_portal_private.approved_teachers(user_id) values ('${teacherId}');`]);
   published = await publish();
   assert.equal(published.status, 200, `${await published.clone().text()} Fixture RPC: ${lastRpcFailure}`);
+  assert.equal((await published.clone().json()).parentPasswordsReady, 2);
 
   const preflight = execFileSync("docker", ["exec", databaseContainer, "curl", "--silent", "--show-error",
     "--dump-header", "-", "--output", "/dev/null", "--request", "OPTIONS",
@@ -4376,8 +4385,10 @@ test("fictional teacher publication reaches the real Edge parent sign-in flow", 
   });
   const parentCredentials = { lrn: student.lrn, classCode: teacher.classCode, password: initialPassword };
   assert.equal(edge("login", "POST", { ...parentCredentials, password: "wrong" }).status, 401);
-  assert.equal(edge("login", "POST", { ...parentCredentials, lrn: "123456789013" }).status, 401);
-  const login = edge("login", "POST", parentCredentials);
+  assert.equal(edge("login", "POST", { ...parentCredentials, lrn: otherStudent.lrn }).status, 401);
+  assert.equal(edge("login", "POST", { ...parentCredentials, password: otherPassword }).status, 401);
+  assert.equal(edge("login", "POST", { ...parentCredentials, classCode: "WRONG-CLASS" }).status, 401);
+  const login = edge("login", "POST", { ...parentCredentials, classCode: ` ${teacher.classCode.toLowerCase()} ` });
   assert.equal(login.status, 200, await login.clone().text());
   const token = (await login.json()).token;
   const session = await edge("session", "GET", null, token).json();

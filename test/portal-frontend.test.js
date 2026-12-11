@@ -47,12 +47,13 @@ test("parent publishing check stays local and reports failures", async () => {
     api: async (url) => {
       requests.push(url);
       if (fails) throw new Error("Offline");
-      return { learners: [{}, {}] };
+      return { learners: [{}, {}], classCode: "CLASS-A", parentPasswordsReady: 1 };
     },
   });
   await button.click();
   assert.deepEqual(requests, ["/api/parent-publishing/preview"]);
-  assert.match(notice.textContent, /2 students.*No records have been uploaded/);
+  assert.match(notice.textContent, /2 students.*Class code: CLASS-A.*1 of 2 have a generated parent password/);
+  assert.match(notice.textContent, /does not verify or upload online records/);
   assert.equal(button.disabled, false);
   fails = true;
   await button.click();
@@ -81,7 +82,7 @@ test("online publishing requires confirmation and clears the teacher password", 
       requests.push({ url, options });
       if (url.endsWith("/status")) return { enabled: true };
       return url.endsWith("/unpublish") ? { removed: true, sessionEnded: true }
-        : { students: 2, sessionEnded: true };
+        : { students: 2, parentPasswordsReady: 1, sessionEnded: true };
     },
   });
   $("onlinePublishingDetails").open = true;
@@ -99,6 +100,8 @@ test("online publishing requires confirmation and clears the teacher password", 
   assert.equal(JSON.parse(requests[1].options.body).confirmed, true);
   assert.equal($("onlineTeacherPassword").value, "");
   assert.match($("onlinePublishingNotice").textContent, /2 student records published/);
+  assert.match($("onlinePublishingNotice").textContent, /1 of 2 have a generated parent password/);
+  assert.match($("onlinePublishingNotice").textContent, /Generate missing passwords.*republish/);
   $("onlineTeacherPassword").value = "fictional-password";
   $("removeOnlineClassCode").value = "OLD-CODE";
   $("unpublishParentRecords").click();
