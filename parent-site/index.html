@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>Parent Portal | GraceDesk</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js" defer></script>
+  <script src="portal.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">G</span><span>GraceDesk <small>Parent Portal</small></span></a>
+    <button id="signOut" class="button button-outline" type="button" hidden>Sign out</button>
+  </header>
+  <main>
+    <section id="signInView" class="login-layout" aria-labelledby="signInTitle">
+      <div class="intro">
+        <p class="eyebrow">WELCOME, PARENTS AND GUARDIANS</p>
+        <h1>A closer look at your child's learning.</h1>
+        <p>View the details, term grades, reading progress, and attendance shared by your child's teacher.</p>
+        <p class="intro-note">Your teacher will provide your child's LRN, password, and class code.</p>
+      </div>
+      <div class="card login-card">
+        <p class="eyebrow">PARENT ACCESS</p>
+        <h2 id="signInTitle">Sign in</h2>
+        <p>Enter the details provided by your child's teacher.</p>
+        <form id="signInForm">
+          <label for="lrn">Student LRN</label>
+          <input id="lrn" name="lrn" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" autocomplete="username" required>
+          <label for="classCode">Class code</label>
+          <input id="classCode" name="classCode" maxlength="100" autocomplete="off" required>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" maxlength="256" autocomplete="current-password" required>
+          <button id="signIn" class="button button-primary" type="submit">Sign in</button>
+        </form>
+        <p class="help">Need help signing in? Contact your child's teacher.</p>
+      </div>
+    </section>
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+    <section id="dashboard" hidden aria-labelledby="dashboardTitle">
+      <div class="dashboard-heading">
+        <div><p class="eyebrow">STUDENT OVERVIEW</p><h1 id="dashboardTitle"></h1><p id="classDetails"></p></div>
+        <span class="badge">Shared by your teacher</span>
+      </div>
+      <nav class="tabs" aria-label="Student records">
+        <a href="#details">Student details</a><a href="#grades">Term grades</a>
+        <a href="#reading">Reading progress</a><a href="#attendance">Attendance</a>
+      </nav>
+      <section id="details" class="card record-card" aria-labelledby="detailsTitle">
+        <div class="section-heading"><div><p class="eyebrow">PROFILE</p><h2 id="detailsTitle">Student details</h2></div></div>
+        <dl id="profile" class="profile-grid"></dl>
+      </section>
+      <section id="grades" class="card record-card" aria-labelledby="gradesTitle">
+        <div class="section-heading"><div><p class="eyebrow">ACADEMIC PROGRESS</p><h2 id="gradesTitle">Term grades</h2></div></div>
+        <div class="table-wrap"><table id="gradesTable"></table></div>
+      </section>
+      <section id="reading" class="card record-card" aria-labelledby="readingTitle">
+        <div class="section-heading"><div><p class="eyebrow">LITERACY</p><h2 id="readingTitle">Reading progress</h2></div></div>
+        <div id="readingCards" class="reading-grid"></div>
+        <div id="philIri"></div>
+      </section>
+      <section id="attendance" class="card record-card" aria-labelledby="attendanceTitle">
+        <div class="section-heading"><div><p class="eyebrow">SCHOOL DAYS</p><h2 id="attendanceTitle">Attendance</h2></div></div>
+        <p id="attendanceEmpty" class="empty" hidden>No attendance records have been shared yet.</p>
+        <div class="table-wrap"><table id="attendanceTable"></table></div>
+      </section>
+      <p class="footer-note">Records reflect the last update shared by your child's teacher.</p>
+    </section>
+  </main>
+</body>
+</html>
