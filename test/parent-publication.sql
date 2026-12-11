@@ -17,6 +17,8 @@ begin
     raise exception 'Authenticated users can access the private schema.';
   end if;
   if has_function_privilege('anon', 'public.lookup_parent_credential(text,text)', 'execute')
+    or has_function_privilege('anon', 'public.lookup_parent_credentials(text,text)', 'execute')
+    or has_function_privilege('authenticated', 'public.lookup_parent_credentials(text,text)', 'execute')
     or has_function_privilege('authenticated', 'public.get_parent_snapshot(text,text,uuid)', 'execute')
     or has_function_privilege('anon', 'public.create_parent_session(text,text,text,uuid,timestamptz)', 'execute') then
     raise exception 'A public role can bypass parent authentication.';
@@ -141,6 +143,37 @@ begin
 end;
 $$;
 
+select public.publish_parent_snapshot('C2', 'OTHER-CODE', $json$
+  {"learners":[
+    {"id":"S3","lrn":"123456789012","passwordHash":"pbkdf2$210000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "profile":[],"grades":{},"reading":{},"attendance":[]},
+    {"id":"S4","lrn":"123456789014","passwordHash":null,
+      "profile":[],"grades":{},"reading":{},"attendance":[]}
+  ]}
+$json$::jsonb);
+reset role;
+set local role service_role;
+do $$
+begin
+  if jsonb_array_length(public.lookup_parent_credentials('123456789012', null)) <> 2
+    or jsonb_array_length(public.lookup_parent_credentials('123456789012', 'TEST-CODE')) <> 1
+    or jsonb_array_length(public.lookup_parent_credentials('123456789012', 'wrong-code')) <> 0
+    or jsonb_array_length(public.lookup_parent_credentials('123456789014', null)) <> 0
+    or jsonb_array_length(public.lookup_parent_credentials('invalid', null)) <> 0 then
+    raise exception 'The class-optional credential lookup returned incorrect candidates.';
+  end if;
+end;
+$$;
+reset role;
+set local role authenticated;
+do $$
+begin
+  if not public.unpublish_parent_snapshot('other-code') then
+    raise exception 'Could not remove the second test class.';
+  end if;
+end;
+$$;
+
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
 select public.publish_parent_snapshot('C1', 'TEST-CODE', $json$
   {"learners":[{
@@ -208,7 +241,8 @@ set local role service_role;
 do $$
 begin
   if public.read_parent_session(repeat('e', 64)) is null
-    or not exists (select 1 from public.lookup_parent_credential('test-code', '123456789012')) then
+    or not exists (select 1 from public.lookup_parent_credential('test-code', '123456789012'))
+    or jsonb_array_length(public.lookup_parent_credentials('123456789012', null)) <> 1 then
     raise exception 'A snapshot expired before 30 days.';
   end if;
 end;
@@ -220,6 +254,7 @@ set local role service_role;
 do $$
 begin
   if exists (select 1 from public.lookup_parent_credential('test-code', '123456789012'))
+    or jsonb_array_length(public.lookup_parent_credentials('123456789012', null)) <> 0
     or public.read_parent_session(repeat('e', 64)) is not null
     or public.get_parent_snapshot('test-code', '123456789012', current_setting('test.expiry_version')::uuid) is not null
     or public.create_parent_session(repeat('f', 64), 'test-code', '123456789012',

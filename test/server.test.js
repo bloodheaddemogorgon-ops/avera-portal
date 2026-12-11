@@ -1824,9 +1824,9 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Added optional Parent Portal publishing while keeping teacher records stored locally.",
-      "Added an online-only clear action that leaves local records unchanged.",
-      "Improved grading-sheet exports with term, final, and general averages.",
+      "Check the class code and how many students have generated parent passwords.",
+      "Get a reminder to generate missing parent passwords and republish the class.",
+      "Parent access continues to require the matching student LRN, class code, and password.",
     ],
   );
 });
@@ -4383,12 +4383,13 @@ test("fictional teacher publication reaches the real Edge parent sign-in flow", 
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     }, ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  const parentCredentials = { lrn: student.lrn, classCode: teacher.classCode, password: initialPassword };
+  const parentCredentials = { lrn: student.lrn, password: initialPassword };
   assert.equal(edge("login", "POST", { ...parentCredentials, password: "wrong" }).status, 401);
   assert.equal(edge("login", "POST", { ...parentCredentials, lrn: otherStudent.lrn }).status, 401);
   assert.equal(edge("login", "POST", { ...parentCredentials, password: otherPassword }).status, 401);
   assert.equal(edge("login", "POST", { ...parentCredentials, classCode: "WRONG-CLASS" }).status, 401);
-  const login = edge("login", "POST", { ...parentCredentials, classCode: ` ${teacher.classCode.toLowerCase()} ` });
+  assert.equal(edge("login", "POST", { ...parentCredentials, classCode: ` ${teacher.classCode.toLowerCase()} ` }).status, 200);
+  const login = edge("login", "POST", parentCredentials);
   assert.equal(login.status, 200, await login.clone().text());
   const token = (await login.json()).token;
   const session = await edge("session", "GET", null, token).json();
@@ -4398,6 +4399,31 @@ test("fictional teacher publication reaches the real Edge parent sign-in flow", 
   assert.equal(session.learners[0].attendance[0].status, "Present");
   assert.equal(JSON.stringify(session).includes(otherStudent.name), false);
   assert.equal(Object.hasOwn(session.learners[0], "passwordHash"), false);
+  const secondClassPassword = "fictional-second-class-password";
+  const salt = Buffer.alloc(16, 8);
+  const secondHash = `pbkdf2$210000$${salt.toString("base64")}$${crypto.pbkdf2Sync(secondClassPassword, salt, 210000, 32, "sha256").toString("base64")}`;
+  const fixtureSql = (sql) => execFileSync("docker", [
+    "exec", databaseContainer, "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", sql,
+  ]);
+  fixtureSql(`insert into parent_portal_private.class_snapshots (teacher_id, local_class_id, class_code, snapshot)
+    select teacher_id, 'second-class', 'second-class',
+      jsonb_set(jsonb_set(snapshot, '{classroomNumber}', to_jsonb('Second fictional class'::text)),
+        '{learners}', jsonb_build_array(jsonb_set(snapshot->'learners'->1, '{passwordHash}', to_jsonb('${secondHash}'::text))))
+    from parent_portal_private.class_snapshots where teacher_id = '${teacherId}';`);
+  for (const [password, expectedClass] of [[otherPassword, "TEST-ROOM"], [secondClassPassword, "Second fictional class"]]) {
+    const response = edge("login", "POST", { lrn: otherStudent.lrn, password });
+    assert.equal(response.status, 200, await response.clone().text());
+    const classToken = (await response.json()).token;
+    assert.equal((await edge("session", "GET", null, classToken).json()).classroomNumber, expectedClass);
+    assert.equal(edge("logout", "POST", null, classToken).status, 200);
+  }
+  fixtureSql(`update parent_portal_private.class_snapshots as second set snapshot = jsonb_set(
+    second.snapshot, '{learners,0,passwordHash}', (select original.snapshot->'learners'->1->'passwordHash'
+    from parent_portal_private.class_snapshots as original
+    where original.teacher_id = '${teacherId}' and original.class_code <> 'second-class'))
+    where second.teacher_id = '${teacherId}' and second.class_code = 'second-class';`);
+  assert.equal(edge("login", "POST", { lrn: otherStudent.lrn, password: otherPassword }).status, 401);
+  fixtureSql(`delete from parent_portal_private.class_snapshots where teacher_id = '${teacherId}' and class_code = 'second-class';`);
   class ParentElement {
     constructor() { this.children = []; this.listeners = {}; this.value = ""; this.hidden = false; this.textContent = ""; }
     append(...children) { this.children.push(...children); }
@@ -4426,7 +4452,6 @@ test("fictional teacher publication reaches the real Edge parent sign-in flow", 
     },
   });
   get("lrn").value = student.lrn;
-  get("classCode").value = teacher.classCode;
   get("password").value = initialPassword;
   await get("signInForm").listeners.submit({ preventDefault() {} });
   assert.equal(get("dashboard").hidden, false);

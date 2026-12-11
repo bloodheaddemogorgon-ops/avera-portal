@@ -77,23 +77,34 @@ export function createParentHandler({ store, secret, allowedOrigin, trustCloudfl
           throw error;
         }
         const lrn = typeof body?.lrn === "string" ? body.lrn.trim() : "";
+        const hasClassCode = body?.classCode !== undefined;
         const classCode = typeof body?.classCode === "string" ? body.classCode.trim().toLowerCase() : "";
         const password = typeof body?.password === "string" ? body.password : "";
-        if (!/^\d{12}$/.test(lrn) || !classCode || classCode.length > 100 || !password || password.length > 256) {
-          return response(request, 401, { error: "LRN, password, or class code doesn't match." });
+        const mismatch = hasClassCode ? "LRN, password, or class code doesn't match." : "LRN or password doesn't match.";
+        if (!/^\d{12}$/.test(lrn) || (hasClassCode && (!classCode || classCode.length > 100))
+          || !password || password.length > 256) {
+          return response(request, 401, { error: mismatch });
         }
         const ip = (trustCloudflareIp && request.headers.get("cf-connecting-ip")) || "unknown";
         const retry = await store.reserve(
-          await bucket(secret, "account", `${classCode}\0${lrn}`),
+          await bucket(secret, "account", lrn),
           await bucket(secret, "ip", ip.slice(0, 100)),
         );
         if (retry > 0) return response(request, 429, { error: "Too many sign-in attempts. Try again later." }, { "Retry-After": String(retry) });
-        const credential = await store.lookup(classCode, lrn);
-        const valid = await verifyParentPassword(password, credential?.password_hash);
-        if (!valid || !credential) return response(request, 401, { error: "LRN, password, or class code doesn't match." });
+        const credentials = await store.lookup(lrn, hasClassCode ? classCode : null);
+        const matches = [];
+        if (credentials.length === 0) await verifyParentPassword(password, null);
+        for (const candidate of credentials) {
+          if (await verifyParentPassword(password, candidate.password_hash)) matches.push(candidate);
+        }
+        if (matches.length > 1) {
+          return response(request, 401, { error: "More than one class matches. Ask your teacher to reset a parent password and republish." });
+        }
+        if (matches.length === 0) return response(request, 401, { error: mismatch });
+        const credential = matches[0];
         const issuedAt = now();
         const claims = {
-          classCode, lrn, version: credential.snapshot_version,
+          classCode: credential.class_code, lrn, version: credential.snapshot_version,
           nonce: crypto.randomUUID(), issuedAt, expiresAt: issuedAt + 3600,
         };
         const token = await createParentToken(claims, secret, issuedAt);

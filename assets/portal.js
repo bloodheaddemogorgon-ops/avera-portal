@@ -962,7 +962,7 @@
     var credentialsHeading=document.createElement("h3");
     credentialsHeading.textContent="Parent access";
     var credentialsIntro=document.createElement("p");
-    credentialsIntro.textContent="Share the LRN, generated password, and class code securely with the parent.";
+    credentialsIntro.textContent="Share the LRN and generated password securely with the parent. Local parent sign-in may also require the class code.";
     var credentialsGrid=document.createElement("dl");
     credentialsGrid.className="details-grid";
     var idItem=document.createElement("div");

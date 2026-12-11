@@ -35,10 +35,12 @@ const store = {
     if (!Number.isInteger(result) || result < 0) throw new Error("Invalid rate limit response.");
     return result;
   },
-  async lookup(classCode: string, lrn: string) {
-    const result = await rpc("lookup_parent_credential", { p_class_code: classCode, p_lrn: lrn });
-    if (!Array.isArray(result) || result.length > 1) throw new Error("Invalid credential response.");
-    return result[0] || null;
+  async lookup(lrn: string, classCode: string | null) {
+    const result = await rpc("lookup_parent_credentials", { p_lrn: lrn, p_class_code: classCode });
+    if (!Array.isArray(result) || result.some((item) =>
+      !item || typeof item.class_code !== "string" || typeof item.password_hash !== "string"
+      || typeof item.snapshot_version !== "string")) throw new Error("Invalid credential response.");
+    return result;
   },
   async create(tokenHash: string, claims: { classCode: string; lrn: string; version: string; expiresAt: number }) {
     const result = await rpc("create_parent_session", {

@@ -7,6 +7,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "parent-site", "portal.js"), "utf8");
+const html = fs.readFileSync(path.join(__dirname, "..", "parent-site", "index.html"), "utf8");
 
 class Element {
   constructor() {
@@ -73,6 +74,7 @@ test("parent site refuses unconfigured or unsafe destinations", () => {
 });
 
 test("parent site signs in, renders one learner safely, and clears records on sign-out", async () => {
+  assert.doesNotMatch(html, /name="classCode"/);
   const requests = [];
   const get = setup(config, async (url, options) => {
     requests.push({ url, options });
@@ -81,9 +83,9 @@ test("parent site signs in, renders one learner safely, and clears records on si
     return Response.json({ signedOut: true });
   });
   get("lrn").value = "123456789012";
-  get("classCode").value = "CLASS-A";
   get("password").value = "fictional-password";
   await get("signInForm").listeners.submit({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(requests[0].options.body), { lrn: "123456789012", password: "fictional-password" });
   assert.equal(get("password").value, "");
   assert.equal(get("dashboard").hidden, false);
   assert.equal(get("dashboardTitle").textContent, "Test Learner");
@@ -98,7 +100,6 @@ test("parent site signs in, renders one learner safely, and clears records on si
   assert.equal(get("dashboard").hidden, true);
   assert.equal(get("profile").children.length, 0);
   assert.equal(get("lrn").value, "");
-  assert.equal(get("classCode").value, "");
   assert.equal(requests[2].url.endsWith("/logout"), true);
 });
 

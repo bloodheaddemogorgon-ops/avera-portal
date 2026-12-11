@@ -50,7 +50,8 @@ try {
     '20261210000001_parent_lookup.sql',
     '20261210000002_parent_sessions.sql',
     '20261210000003_parent_unpublish.sql',
-    '20261211000000_parent_clear_published_sessions.sql'
+    '20261211000000_parent_clear_published_sessions.sql',
+    '20261211000001_parent_login_without_class_code.sql'
   )
   foreach ($migration in $migrations) {
     Get-Content -Raw (Join-Path $root "supabase\migrations\$migration") |
