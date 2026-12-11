@@ -3,6 +3,7 @@
   var entryType=document.documentElement.dataset.portalEntry||"main";
   var mode="in";
   var accountType=entryType==="parents"?"parent":"teacher";
+  var learnerSignIn=entryType==="parents";
   function localISODate(d){
     d=d||new Date();
     return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
@@ -272,12 +273,19 @@
     var up=mode==="up";
     var isParent=accountType==="parent";
     var isParentsEntry=entryType==="parents";
+    $("form").hidden=learnerSignIn;
+    $("accountTabs").hidden=learnerSignIn;
+    $("authHint").hidden=learnerSignIn;
+    $("parentSignInForm").hidden=!learnerSignIn;
+    $("switchParentSignIn").textContent=learnerSignIn
+      ?(isParentsEntry?"Use existing parent account":"Back to teacher sign in")
+      :"Parent sign in with student ID";
     var portalName=isParentsEntry?"Parents Portal":"GraceDesk";
     document.title=portalName+" · "+(isParentsEntry?"GraceDesk":"Teach, Track, Thrive.");
     document.querySelector(".brand h1 span").textContent=portalName;
     document.querySelector(".brand h1 span").setAttribute("aria-label",portalName);
     document.querySelector(".brand-acronym").hidden=entryType!=="main";
-    $("tagline").textContent=isParentsEntry
+    $("tagline").textContent=isParentsEntry||learnerSignIn
       ?"Sign in to view your child's learning."
       :isParent
       ?up?"Create an account to follow your child's learning.":"Sign in to view your child's learning."
@@ -303,9 +311,13 @@
         :"New to the portal? Choose Create account to get started.";
     $("submit").textContent=up?(isParent?"Create parent account":"Create my account"):"Sign in";
     $("pw").autocomplete=up?"new-password":"current-password";
+    if(learnerSignIn){
+      $("authModeTitle").textContent="Parent sign in";
+      $("authModeDescription").textContent="View your child's details, term grades, and reading progress.";
+    }
     clearErrs();
   }
-  function clearErrs(){document.querySelectorAll(".err").forEach(function(e){e.textContent=""});$("msg").textContent=""}
+  function clearErrs(){document.querySelectorAll(".err").forEach(function(e){e.textContent=""});$("msg").textContent="";$("parentSignInMessage").textContent=""}
   function setErr(f,t){var node=document.querySelector('[data-for="'+f+'"]'); if(node){node.textContent=t}}
   $("teacherGrade").onchange=function(){
     var isSeniorHigh=this.value==="Grade 11"||this.value==="Grade 12";
@@ -433,6 +445,40 @@
 
   document.querySelectorAll(".tab[role='tab']").forEach(function(b){b.onclick=function(){mode=b.dataset.mode;render()}});
   $("showPw").onclick=function(){var p=$("pw"),s=p.type==="password";p.type=s?"text":"password";this.textContent=s?"Hide":"Show"};
+  $("showParentPassword").onclick=function(){var p=$("parentPassword"),s=p.type==="password";p.type=s?"text":"password";this.textContent=s?"Hide":"Show"};
+  $("switchParentSignIn").onclick=function(){
+    learnerSignIn=!learnerSignIn;
+    mode="in";
+    $("parentPassword").value="";
+    render();
+  };
+  $("parentSignInForm").onsubmit=async function(e){
+    e.preventDefault();clearErrs();
+    var lrn=$("parentLrn").value.trim();
+    var password=$("parentPassword").value;
+    var classCode=$("parentLoginClassCode").value.trim();
+    var ok=true;
+    if(!/^\d{12}$/.test(lrn)){setErr("parentLrn","Enter the 12-digit LRN.");ok=false}
+    if(!password){setErr("parentPassword","Enter the generated password.");ok=false}
+    if(!classCode){setErr("parentLoginClassCode","Enter the class code.");ok=false}
+    if(!ok)return;
+    var submit=$("parentSignInSubmit");
+    submit.disabled=true;
+    submit.textContent="Signing in...";
+    try{
+      var result=await api("/api/auth/parent-login",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({lrn:lrn,password:password,classCode:classCode})
+      });
+      await enter(result.user);
+      $("parentPassword").value="";
+    }catch(error){
+      $("parentSignInMessage").textContent=error.message;
+    }finally{
+      submit.disabled=false;
+      submit.textContent="Sign in";
+    }
+  };
 
   $("form").onsubmit=async function(e){
     e.preventDefault();clearErrs();
@@ -911,6 +957,65 @@
     reading.className="student-detail-group student-reading-card";
     view.appendChild(reading);
     loadStudentPhilIriProgress(student,reading);
+    var credentials=document.createElement("section");
+    credentials.className="student-detail-group student-credentials-card";
+    var credentialsHeading=document.createElement("h3");
+    credentialsHeading.textContent="Parent access";
+    var credentialsIntro=document.createElement("p");
+    credentialsIntro.textContent="Share the LRN, generated password, and class code securely with the parent.";
+    var credentialsGrid=document.createElement("dl");
+    credentialsGrid.className="details-grid";
+    var idItem=document.createElement("div");
+    idItem.className="detail-item";
+    var idLabel=document.createElement("dt");
+    idLabel.textContent="Student ID (LRN)";
+    var idValue=document.createElement("dd");
+    idValue.textContent=student.lrn||"—";
+    idItem.append(idLabel,idValue);
+    var passwordItem=document.createElement("div");
+    passwordItem.className="detail-item";
+    var passwordLabel=document.createElement("dt");
+    passwordLabel.textContent="Default password";
+    var passwordValue=document.createElement("dd");
+    passwordValue.textContent="Loading…";
+    passwordItem.append(passwordLabel,passwordValue);
+    credentialsGrid.append(idItem,passwordItem);
+    var credentialsButton=document.createElement("button");
+    credentialsButton.type="button";
+    credentialsButton.className="student-details-link";
+    credentialsButton.disabled=true;
+    credentialsButton.textContent="Generate password";
+    var credentialsStatus=document.createElement("p");
+    credentialsStatus.setAttribute("aria-live","polite");
+    credentials.append(credentialsHeading,credentialsIntro,credentialsGrid,credentialsButton,credentialsStatus);
+    view.appendChild(credentials);
+    var credentialsUrl="/api/students/"+encodeURIComponent(student.id)+"/parent-credentials";
+    var passwordGenerated=false;
+    api(credentialsUrl).then(function(result){
+      passwordGenerated=result.generated;
+      passwordValue.textContent=passwordGenerated?"Previously generated; not shown again":"Not generated";
+      credentialsButton.textContent=passwordGenerated?"Reset password":"Generate password";
+      credentialsButton.disabled=false;
+    }).catch(function(error){
+      passwordValue.textContent="Unavailable";
+      credentialsStatus.textContent="Unable to load credentials: "+error.message;
+    });
+    credentialsButton.addEventListener("click",async function(){
+      if(passwordGenerated&&!window.confirm("Reset this student's default password? The previous password will no longer be valid."))return;
+      credentialsButton.disabled=true;
+      credentialsStatus.textContent="";
+      try{
+        var result=await api(credentialsUrl,{method:"POST"});
+        passwordGenerated=true;
+        passwordValue.textContent=result.password;
+        credentialsButton.textContent="Reset password";
+        credentialsStatus.textContent="Save this password securely now. It will not be shown again after leaving this preview.";
+        credentialsButton.disabled=false;
+      }catch(error){
+        passwordValue.textContent="Unavailable";
+        credentialsStatus.textContent="Unable to confirm password generation: "+error.message+" Reopen this preview to check its status before trying again.";
+      }
+    });
     setStudentListVisible(false);
     view.scrollIntoView({block:"start"});
   }
@@ -9500,6 +9605,7 @@
     $("sideName").textContent=user.name;
     $("topName").textContent=user.name;
     $("topbarCalendar").hidden=user.role!=="teacher";
+    $("topbarClassScheduleToggle").hidden=user.role!=="teacher";
     if(user.role==="teacher"&&window.startTeacherCalendarDeadlineNotifications){
       window.startTeacherCalendarDeadlineNotifications();
     }else if(window.stopTeacherCalendarDeadlineNotifications){
@@ -9512,6 +9618,7 @@
     $("topSettingsButton").hidden=user.role!=="teacher";
     if(window.refreshUpdateAlert)window.refreshUpdateAlert();
     $("sideRole").textContent=user.role==="parent"?"Parent":user.isAdmin?"Teacher · Admin":"Teacher";
+    if(user.role==="parent")$("topbarPageTitle").textContent="Parent Portal";
     $("adminClassSwitcher").hidden=!user.isAdmin;
     $("menuToggle").hidden=false;
     $("teacherSidebarNav").hidden=user.role!=="teacher";
@@ -9577,7 +9684,7 @@
     var session=await api("/api/auth/session");
     var sessionUser=session.user;
     var wrongPortal=(entryType==="parents"&&sessionUser.role!=="parent")
-      ||(entryType==="main"&&sessionUser.role!=="teacher");
+      ||(entryType==="main"&&sessionUser.role!=="teacher"&&!sessionUser.learnerSignIn);
     if(wrongPortal){
       await api("/api/auth/logout",{method:"POST"});
       if(window.gradePortal&&typeof window.gradePortal.clearPortalAuthCookies==="function"){
@@ -9687,8 +9794,8 @@
       if(section)section.hidden=!selected;
       if(selected)button.setAttribute("aria-current","page");
       else button.removeAttribute("aria-current");
-      if(selected)focusContentSection(section);
     });
+    focusContentSection($(targetId));
   }
 
   async function refreshParentPortalData(button,successMessage){
@@ -13898,7 +14005,6 @@
         $("teacherCalendarNext").disabled=false;
       }
     }
-    $("topbarClassScheduleToggle").hidden=accountType!=="teacher";
     $("topbarClassScheduleToggle").onclick=function(){
       showDashboardPage("tools");
       selectToolPanel("calendarPanel",false);
@@ -15284,6 +15390,94 @@
         setMode("check","Update");
       }
     };
+  })();
+  (function(){
+    var button=$("checkParentPublishingButton");
+    var notice=$("parentPublishingNotice");
+    button.addEventListener("click",async function(){
+      button.disabled=true;
+      notice.textContent="Checking class records…";
+      notice.classList.remove("error");
+      try{
+        var result=await api("/api/parent-publishing/preview");
+        var count=result.learners.length;
+        notice.textContent=count+" "+(count===1?"student is":"students are")
+          +" available to prepare. No records have been uploaded.";
+      }catch(error){
+        notice.textContent="Unable to check class records: "+error.message;
+        notice.classList.add("error");
+      }finally{
+        button.disabled=false;
+      }
+    });
+  })();
+  (function(){
+    var details=$("onlinePublishingDetails");
+    var form=$("onlinePublishingForm");
+    var availability=$("onlinePublishingAvailability");
+    var notice=$("onlinePublishingNotice");
+    var publish=$("publishParentRecords");
+    var remove=$("unpublishParentRecords");
+    function show(message,isError){
+      notice.textContent=message;
+      notice.classList.toggle("error",!!isError);
+    }
+    details.addEventListener("toggle",async function(){
+      if(!details.open){
+        $("onlineTeacherPassword").value="";
+        return;
+      }
+      form.hidden=true;
+      availability.textContent="Checking online publishing availability…";
+      try{
+        var result=await api("/api/parent-publishing/status");
+        form.hidden=!result.enabled;
+        availability.textContent=result.enabled
+          ?"Use your approved online teacher account to share or remove records."
+          :"Online publishing is not enabled yet.";
+      }catch(error){
+        availability.textContent="Unable to check publishing availability: "+error.message;
+      }
+    });
+    async function updateOnline(removeClass){
+      if(!form.reportValidity())return;
+      var code=$("removeOnlineClassCode").value.trim();
+      if(removeClass&&!code){show("Enter the class code to remove.",true);return}
+      var message=removeClass
+        ?"Clear the published online data for class "+code+"? Parents will lose access. Records saved in this app will not be changed or deleted."
+        :"Publish this class's names, LRNs, grade, section, grades, reading progress and attendance? The online copy expires after 30 days.";
+      if(!window.confirm(message))return;
+      var data={
+        projectUrl:$("onlineProjectUrl").value,
+        publicKey:$("onlinePublishableKey").value,
+        email:$("onlineTeacherEmail").value,
+        password:$("onlineTeacherPassword").value,
+        confirmed:true
+      };
+      if(removeClass)data.classCode=code;
+      $("onlineTeacherPassword").value="";
+      publish.disabled=remove.disabled=true;
+      show(removeClass?"Removing online records…":"Publishing class records…",false);
+      try{
+        var result=await api("/api/parent-publishing/"+(removeClass?"unpublish":"publish"),{
+          method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),
+          signal:AbortSignal.timeout(75000)
+        });
+        var text=removeClass
+          ?result.removed?"The published online data was cleared. Parent access has ended. Local records are unchanged.":"No online published data was found for this account and code. Local records are unchanged."
+          :result.students+" student records published. Republish after local changes.";
+        if(!result.sessionEnded)text+=" The online teacher session could not be closed.";
+        show(text,!result.sessionEnded);
+      }catch(error){
+        show("The online request failed: "+error.message
+          +(error.status?"":" The operation may have succeeded; check before trying again."),true);
+      }finally{
+        data.password="";
+        publish.disabled=remove.disabled=false;
+      }
+    }
+    form.addEventListener("submit",function(event){event.preventDefault();void updateOnline(false)});
+    remove.addEventListener("click",function(){void updateOnline(true)});
   })();
   (function(){
     var desktop=window.gradePortal;
@@ -18374,6 +18568,7 @@
     $("authCard").hidden=false;
     $("studentForm").reset();
     $("form").reset();
+    $("parentSignInForm").reset();
     mode="in";closeSidebar();render();
     try{
       await prefillRememberedAccount();

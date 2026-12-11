@@ -341,6 +341,7 @@ async function startPortal() {
   const { createServer } = require("../server");
   portalServer = createServer({
     teacherOnly: true,
+    parentPublishingEnabled: true,
     databasePath,
     appearancePreferencesPath: path.join(canonicalDataDirectory, "appearance-preferences.json"),
     generatedReportsDirectory: path.join(app.getPath("downloads"), "generated-reports"),

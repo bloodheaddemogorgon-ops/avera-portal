@@ -1,6 +1,6 @@
 {
   "name": "grade5-class-portal",
-  "version": "1.0.77",
+  "version": "1.0.78",
   "private": true,
   "description": "Grade 5 Class Portal desktop application",
   "main": "desktop/main.js",
@@ -53,6 +53,7 @@
     "@types/react-dom": "^19.3.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.0.12",
+    "supabase": "3.5.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2"
   },
@@ -78,6 +79,8 @@
     "files": [
       "**/*",
       "!test/**",
+      "!parent-site/**",
+      "!supabase/**",
       "!node_modules/next/dist/docs/**",
       "!release/**",
       "!release-private/**",

@@ -1,5 +1,15 @@
 # GraceDesk Changelog
 
+## v1.0.78
+
+### Highlights
+- Added explicit publishing and removal of parent-visible class records while keeping the teacher's working records in local SQLite.
+- Added learner-specific parent access to published grades, reading progress, and attendance.
+- Improved grading-sheet exports with term, final, and general averages.
+
+### Privacy
+- Publishing requires an approved online teacher account and confirmation; clearing the online copy does not delete local records.
+
 ## v1.0.77
 
 ### Highlights

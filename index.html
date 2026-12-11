@@ -43,7 +43,7 @@
         <h2 id="authModeTitle">Teacher sign in</h2>
         <p id="authModeDescription">Use your teacher account to continue.</p>
       </div>
-      <div class="tabs" role="tablist">
+      <div class="tabs" id="accountTabs" role="tablist">
         <button class="tab" role="tab" data-mode="in" aria-selected="true">Sign in</button>
         <button class="tab" role="tab" data-mode="up" aria-selected="false">Create account</button>
       </div>
@@ -104,6 +104,21 @@
         <p class="msg" id="msg" role="alert"></p>
       </form>
       <p class="hint" id="authHint">Create an account to get started. Teachers create a classroom when they sign up.</p>
+      <form id="parentSignInForm" autocomplete="on" novalidate hidden>
+        <label for="parentLrn">Student ID (LRN)</label>
+        <input id="parentLrn" name="username" inputmode="numeric" maxlength="12" autocomplete="username">
+        <p class="err" data-for="parentLrn"></p>
+        <label for="parentPassword">Generated password</label>
+        <div class="pw"><input id="parentPassword" name="password" type="password" autocomplete="current-password"><button type="button" id="showParentPassword">Show</button></div>
+        <p class="err" data-for="parentPassword"></p>
+        <label for="parentLoginClassCode">Class code</label>
+        <input id="parentLoginClassCode" maxlength="100" autocomplete="off">
+        <p class="err" data-for="parentLoginClassCode"></p>
+        <button class="btn" type="submit" id="parentSignInSubmit">Sign in</button>
+        <p class="msg" id="parentSignInMessage" role="alert"></p>
+        <p class="hint">Ask your child's teacher for the LRN, generated password, and class code.</p>
+      </form>
+      <button class="student-details-link" type="button" id="switchParentSignIn">Parent sign in with student ID</button>
       <p class="hint" id="storageStatus" role="status" aria-live="polite">Checking the account workbook...</p>
     </div>
     <noscript>
@@ -1848,15 +1863,44 @@
                   <p class="field-hint" id="dataBackupStatus">Checking local backup history…</p>
                 </div>
               </section>
+              <section class="data-card settings-card" aria-labelledby="parentPublishingTitle">
+                <div class="settings-card-header">
+                  <h2 id="parentPublishingTitle">Parent Portal publishing</h2>
+                  <p>Check and manage the class records shared with parents.</p>
+                </div>
+                <div class="settings-card-body">
+                  <button type="button" class="btn-secondary" id="checkParentPublishingButton">Check class records</button>
+                  <p class="field-hint">This check stays on this device and does not upload records.</p>
+                  <p class="notice" id="parentPublishingNotice" role="status" aria-live="polite"></p>
+                  <details id="onlinePublishingDetails">
+                    <summary>Online publishing</summary>
+                    <p class="field-hint" id="onlinePublishingAvailability" role="status">Open to check availability.</p>
+                    <form id="onlinePublishingForm" hidden>
+                      <div class="form-field"><label for="onlineProjectUrl">Supabase project URL</label><input id="onlineProjectUrl" type="url" autocomplete="off" required></div>
+                      <div class="form-field"><label for="onlinePublishableKey">Publishable key</label><input id="onlinePublishableKey" autocomplete="off" required></div>
+                      <div class="form-field"><label for="onlineTeacherEmail">Online teacher email</label><input id="onlineTeacherEmail" type="email" autocomplete="username" required></div>
+                      <div class="form-field"><label for="onlineTeacherPassword">Online teacher password</label><input id="onlineTeacherPassword" type="password" autocomplete="current-password" required></div>
+                      <p class="field-hint">Passwords are not saved. Parents lose access 30 days after publication unless the class is republished; the online copy remains stored until removed. Generate each parent's password first. Local changes and password resets appear online only after republishing.</p>
+                      <button id="publishParentRecords" type="submit" class="btn primary">Publish this class</button>
+                      <div class="form-field"><label for="removeOnlineClassCode">Class code to clear online</label><input id="removeOnlineClassCode" maxlength="100" autocomplete="off"></div>
+                      <button id="unpublishParentRecords" type="button" class="btn-secondary">Clear published data online</button>
+                      <p class="field-hint">This clears the Supabase snapshot and stops parent access to it. It does not change or delete any records saved in this app. Enter the class code, even if the class has already been deleted locally.</p>
+                    </form>
+                    <p class="notice" id="onlinePublishingNotice" role="status" aria-live="polite"></p>
+                  </details>
+                </div>
+              </section>
               <section class="data-card settings-card settings-card-wide" aria-labelledby="developerUpdatesTitle">
                 <div class="settings-card-header">
                   <h2 id="developerUpdatesTitle">What's new</h2>
                   <p>Developer changes included in this version of GraceDesk.</p>
                 </div>
                 <div class="settings-card-body">
-                  <p class="developer-update-meta">Version 1.0.77</p>
+                  <p class="developer-update-meta">Version 1.0.78</p>
                   <ul class="developer-update-list">
-                    <li>Fixed lesson plan competencies failing to load in the installed app.</li>
+                    <li>Added optional Parent Portal publishing while keeping teacher records stored locally.</li>
+                    <li>Added an online-only clear action that leaves local records unchanged.</li>
+                    <li>Improved grading-sheet exports with term, final, and general averages.</li>
                   </ul>
                 </div>
               </section>
@@ -2370,7 +2414,7 @@
           </section>
           <section id="parentPage" aria-labelledby="parentPortalTitle" hidden>
             <div class="page-heading parent-welcome">
-              <div><h1 id="parentPortalTitle">Parent Portal</h1><p id="parentWelcomeMessage">Welcome.</p><p class="field-hint" id="parentPortalSyncStatus" role="status" aria-live="polite">Teacher updates sync automatically while this portal is open.</p></div>
+              <div><span class="parent-eyebrow">Family portal</span><h1 id="parentPortalTitle">Your child's learning, all in one place.</h1><p id="parentWelcomeMessage">Welcome.</p><p class="field-hint" id="parentPortalSyncStatus" role="status" aria-live="polite">Teacher updates sync automatically while this portal is open.</p></div>
               <div class="heading-actions"><button class="btn ghost" id="refreshParentPortal" type="button">Refresh data</button></div>
             </div>
             <div class="parent-overview">
@@ -2379,8 +2423,9 @@
             </div>
             <div class="data-card" id="parentLearnersCard">
               <div class="parent-learner-bar">
+                <div class="parent-learner-heading"><span class="parent-learner-icon" aria-hidden="true">◉</span><div><strong>Linked students</strong><span>Choose a student to view their records</span></div></div>
                 <div class="form-field" id="parentLearnerPickerWrap" hidden>
-                  <label for="parentLearnerPicker">Select your child</label>
+                  <label for="parentLearnerPicker">Select student</label>
                   <select id="parentLearnerPicker"></select>
                 </div>
                 <span class="student-count" id="parentChildrenCount">Loading learners...</span>
@@ -2391,8 +2436,14 @@
               </div>
             </div>
             <div id="parentLearnerRecords" hidden>
+              <nav class="parent-record-navigation" aria-label="Student record sections">
+                <button type="button" data-parent-target="parentStudentInfo" aria-current="page"><span aria-hidden="true">▤</span>Student Details</button>
+                <button type="button" data-parent-target="parentGradesSection"><span aria-hidden="true">▦</span>Term Grades</button>
+                <button type="button" data-parent-target="parentReadingSection"><span aria-hidden="true">▥</span>Reading Progress</button>
+                <button type="button" data-parent-target="parentAttendanceSection"><span aria-hidden="true">✓</span>Attendance</button>
+              </nav>
               <div class="parent-detail-grid" id="parentStudentInfo">
-                <article class="data-card parent-detail-card"><h2>Student's Information</h2><dl class="details-grid" id="parentLearnerProfile"></dl></article>
+                <article class="data-card parent-detail-card"><div class="parent-section-heading"><div><span class="parent-eyebrow">Student profile</span><h2>Student Details</h2><p>Information shared by your child's adviser.</p></div></div><dl class="details-grid" id="parentLearnerProfile"></dl></article>
               </div>
               <section class="data-card parent-reading-card" id="parentAttendanceSection" hidden>
                 <div class="data-card-header"><h2>Attendance</h2><button class="attendance-refresh" id="refreshParentAttendance" type="button">Refresh</button></div>
@@ -2433,7 +2484,7 @@
                 </div>
               </section>
               <div class="data-card parent-record-card" id="parentGradesSection" hidden>
-                <div class="data-card-header"><h2>Term Grades</h2></div>
+                <div class="data-card-header"><div><span class="parent-eyebrow">Academic progress</span><h2>Term Grades</h2><p>Grades shared by your child's adviser.</p></div></div>
                 <div id="parentGradeRecords"></div>
               </div>
             </div>

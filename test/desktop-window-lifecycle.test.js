@@ -1,8 +1,36 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const { focusOrCreateWindow, loadAndShowWindow } = require("../desktop/window-lifecycle");
+
+test("desktop enables manual parent publishing without making an online request at startup", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "desktop", "main.js"), "utf8");
+  const startPortal = source.match(/async function startPortal\(\) \{[\s\S]*?\n\}\n\nconst hasSingleInstanceLock/);
+  assert.ok(startPortal);
+  let serverOptions;
+  const context = {
+    createRememberedLoginStore: () => ({}), safeStorage: {},
+    app: { getPath: () => "local-data" }, path,
+    restoreBestDatabase: async () => {}, createDatabaseBackup: async () => {},
+    setInterval: () => ({ unref() {} }),
+    require: () => ({
+      createServer: (options) => {
+        serverOptions = options;
+        return { once() {}, listen(_port, _host, callback) { callback(); }, address: () => ({ port: 1234 }) };
+      },
+    }),
+    databasePath: "local.sqlite", backupDirectory: "backups", legacyDatabasePaths: [],
+    canonicalDataDirectory: "local-data", createPortalWindow: async () => {},
+    scheduleBackgroundUpdateChecks() {},
+  };
+  await vm.runInNewContext(`${startPortal[0].replace(/\nconst hasSingleInstanceLock$/, "")}\nstartPortal()`, context);
+  assert.equal(serverOptions.teacherOnly, true);
+  assert.equal(serverOptions.parentPublishingEnabled, true);
+});
 
 test("shows the window on first render before URL loading finishes", async () => {
   const calls = [];

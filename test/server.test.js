@@ -1824,7 +1824,9 @@ test("developer updates list only changes from the current app version", async (
   assert.deepEqual(
     Array.from(updateContent[2].matchAll(/<li>([\s\S]*?)<\/li>/g), (match) => match[1].trim()),
     [
-      "Fixed lesson plan competencies failing to load in the installed app.",
+      "Added optional Parent Portal publishing while keeping teacher records stored locally.",
+      "Added an online-only clear action that leaves local records unchanged.",
+      "Improved grading-sheet exports with term, final, and general averages.",
     ],
   );
 });
@@ -4032,6 +4034,471 @@ async function createEmptyTestWorkbook(databasePath) {
   await workbook.xlsx.writeFile(databasePath);
 }
 
+test("parent credentials authenticate only the matching learner and are resettable", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "student-credentials-"));
+  const migrationWorkbookPath = path.join(directory, "migration.xlsx");
+  const databasePath = path.join(directory, "database.sqlite");
+  await createEmptyTestWorkbook(migrationWorkbookPath);
+  const onlineRequests = [];
+  const server = createServer({
+    databasePath,
+    migrationWorkbookPath,
+    parentPublishingEnabled: true,
+    parentPublishingFetch: async (url, options) => {
+      onlineRequests.push({ url, options });
+      if (url.endsWith("/auth/v1/token?grant_type=password")) {
+        return Response.json({ access_token: "test-teacher-token" });
+      }
+      if (url.endsWith("/auth/v1/logout?scope=local")) return new Response(null, { status: 204 });
+      if (url.endsWith("/unpublish_parent_snapshot")) return Response.json(true);
+      return Response.json("2026-01-01T00:00:00Z");
+    },
+  });
+  let normalServer;
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(async () => {
+    if (normalServer) {
+      normalServer.closeAllConnections?.();
+      await new Promise((resolve, reject) => normalServer.close((error) => error ? reject(error) : resolve()));
+    }
+    server.closeAllConnections?.();
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  async function register(email) {
+    const response = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Test Teacher", email, password: "secure-pass-123", role: "teacher", grade: "Grade 5" }),
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+    return { cookie: response.headers.get("set-cookie").split(";")[0], user: (await response.json()).user };
+  }
+  const teacher = await register("credentials.teacher@example.com");
+  const cookie = teacher.cookie;
+  const otherCookie = (await register("credentials.other@example.com")).cookie;
+  const add = await fetch(`${baseUrl}/api/students`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ firstName: "Test", lastName: "Learner", gender: "Female", lrn: "123456789012", birthdate: "2016-01-15" }),
+  });
+  assert.equal(add.status, 201, await add.clone().text());
+  const student = (await add.json()).student;
+  const url = `${baseUrl}/api/students/${encodeURIComponent(student.id)}/parent-credentials`;
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(url, { method: "POST" })).status, 401);
+  assert.equal((await fetch(url, { headers: { Cookie: otherCookie } })).status, 404);
+  assert.equal((await fetch(url, { method: "POST", headers: { Cookie: otherCookie } })).status, 404);
+  const get = () => fetch(url, { headers: { Cookie: cookie } });
+  const generate = () => fetch(url, { method: "POST", headers: { Cookie: cookie } });
+  assert.deepEqual(await (await get()).json(), { studentId: student.lrn, generated: false });
+  const first = await (await generate()).json();
+  assert.equal(first.studentId, student.lrn);
+  assert.match(first.password, /^[A-Za-z0-9_-]{24}$/);
+  assert.deepEqual(await (await get()).json(), { studentId: student.lrn, generated: true });
+  const workbook = readPortalDatabaseWorkbook(databasePath);
+  const sheet = workbook.getWorksheet("Students");
+  const column = sheet.getRow(1).values.findIndex((value) => value === "Future parent access password hash");
+  const row = sheet.getRows(2, sheet.rowCount - 1).find((candidate) => candidate.getCell(1).value === student.id);
+  const hash = row.getCell(column).value;
+  const [algorithm, iterations, salt, digest] = hash.split("$");
+  assert.equal(algorithm, "pbkdf2");
+  assert.equal(crypto.pbkdf2Sync(first.password, Buffer.from(salt, "base64"), Number(iterations), Buffer.from(digest, "base64").length, "sha256").toString("base64"), digest);
+  const otherStudentResponse = await fetch(`${baseUrl}/api/students`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ firstName: "Other", lastName: "Learner", gender: "Female", lrn: "123456789013", birthdate: "2016-01-15" }),
+  });
+  assert.equal(otherStudentResponse.status, 201);
+  const previewUrl = `${baseUrl}/api/parent-publishing/preview`;
+  assert.equal((await fetch(previewUrl)).status, 401);
+  const preview = await fetch(previewUrl, { headers: { Cookie: cookie } });
+  assert.equal(preview.status, 200);
+  const previewData = await preview.json();
+  assert.equal(previewData.learners.length, 2);
+  assert.deepEqual(previewData.learners[0].profile.map((field) => field.label),
+    ["LRN", "Last name", "First name", "Middle name", "Grade", "Section"]);
+  assert.ok(previewData.learners[0].grades);
+  assert.ok(previewData.learners[0].reading);
+  assert.ok(Array.isArray(previewData.learners[0].attendance));
+  assert.equal(JSON.stringify(previewData).includes(hash), false);
+  assert.equal(JSON.stringify(previewData).includes(first.password), false);
+  const otherPreview = await fetch(previewUrl, { headers: { Cookie: otherCookie } });
+  assert.equal(otherPreview.status, 200);
+  assert.deepEqual((await otherPreview.json()).learners, []);
+  const publishUrl = `${baseUrl}/api/parent-publishing/publish`;
+  const publication = {
+    confirmed: true, projectUrl: "https://fixture.supabase.co", publicKey: "sb_publishable_test",
+    email: "online.teacher@example.test", password: "online-test-password",
+  };
+  const publish = (data, requestCookie = cookie) => fetch(publishUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(requestCookie ? { Cookie: requestCookie } : {}) },
+    body: JSON.stringify(data),
+  });
+  assert.equal((await publish(publication, null)).status, 401);
+  assert.equal((await publish({ ...publication, confirmed: false })).status, 400);
+  assert.equal((await publish({ ...publication, projectUrl: "https://fixture.supabase.co.evil.example" })).status, 400);
+  assert.equal((await publish({ ...publication, publicKey: "sb_secret_test" })).status, 400);
+  assert.equal((await fetch(publishUrl, {
+    method: "POST", headers: { Cookie: cookie, "Content-Type": "text/plain" }, body: JSON.stringify(publication),
+  })).status, 403);
+  assert.equal((await fetch(publishUrl, {
+    method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site" },
+    body: JSON.stringify(publication),
+  })).status, 403);
+  assert.equal(onlineRequests.length, 0);
+  const published = await publish(publication);
+  assert.equal(published.status, 200, await published.clone().text());
+  assert.deepEqual(await published.json(), { publishedAt: "2026-01-01T00:00:00Z", students: 2, sessionEnded: true });
+  assert.equal(onlineRequests.length, 3);
+  assert.equal(onlineRequests[0].options.redirect, "error");
+  assert.equal(onlineRequests[1].options.redirect, "error");
+  assert.equal(onlineRequests[1].options.headers.Authorization, "Bearer test-teacher-token");
+  const sent = JSON.parse(onlineRequests[1].options.body);
+  assert.equal(sent.p_class_code, teacher.user.classCode);
+  assert.equal(sent.p_local_class_id, teacher.user.classCode.toLowerCase());
+  assert.equal(sent.p_snapshot.learners[0].passwordHash, hash);
+  assert.equal(sent.p_snapshot.learners[1].passwordHash, null);
+  assert.deepEqual(sent.p_snapshot.learners[0].profile.map((field) => field.label),
+    ["LRN", "Last name", "First name", "Middle name", "Grade", "Section"]);
+  assert.equal(JSON.stringify(sent).includes(first.password), false);
+  assert.equal(Object.hasOwn(sent.p_snapshot, "email"), false);
+  const removed = await fetch(`${baseUrl}/api/parent-publishing/unpublish`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ ...publication, classCode: teacher.user.classCode }),
+  });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(await removed.json(), { removed: true, sessionEnded: true });
+  assert.deepEqual(JSON.parse(onlineRequests[4].options.body), { p_class_code: teacher.user.classCode });
+  assert.equal(onlineRequests.length, 6);
+  const localStudentsAfterClear = readPortalDatabaseWorkbook(databasePath).getWorksheet("Students");
+  assert.equal(localStudentsAfterClear.rowCount, 3);
+  assert.equal(localStudentsAfterClear.getRow(2).getCell(column).value, hash);
+  normalServer = createServer({ databasePath, migrationWorkbookPath, parentPublishingEnabled: false });
+  await new Promise((resolve) => normalServer.listen(0, "127.0.0.1", resolve));
+  const normalUrl = `http://127.0.0.1:${normalServer.address().port}`;
+  const normalLogin = await fetch(`${normalUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "credentials.teacher@example.com", password: "secure-pass-123", role: "teacher" }),
+  });
+  assert.equal(normalLogin.status, 200);
+  const disabledPublish = await fetch(`${normalUrl}/api/parent-publishing/publish`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: normalLogin.headers.get("set-cookie").split(";")[0] },
+    body: JSON.stringify(publication),
+  });
+  assert.equal(disabledPublish.status, 503);
+  const parentLogin = (credentials) => fetch(`${baseUrl}/api/auth/parent-login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(credentials),
+  });
+  const credentials = { lrn: student.lrn, password: first.password, classCode: teacher.user.classCode };
+  for (const invalid of [
+    { ...credentials, password: "wrong-password" },
+    { ...credentials, classCode: "wrong-code" },
+    { ...credentials, lrn: "123456789013" },
+  ]) {
+    assert.equal((await parentLogin(invalid)).status, 401);
+  }
+  const login = await parentLogin(credentials);
+  assert.equal(login.status, 200, await login.clone().text());
+  const parentCookie = login.headers.get("set-cookie").split(";")[0];
+  assert.deepEqual(await login.json(), { user: { name: "Parent / Guardian", role: "parent", learnerSignIn: true } });
+  const parentHeaders = { Cookie: parentCookie };
+  assert.equal((await fetch(previewUrl, { headers: parentHeaders })).status, 403);
+  assert.equal((await publish(publication, parentCookie)).status, 403);
+  assert.equal(onlineRequests.length, 6);
+  const portal = await fetch(`${baseUrl}/api/parent/portal`, { headers: parentHeaders });
+  assert.equal(portal.status, 200);
+  assert.deepEqual((await portal.json()).learners.map((learner) => learner.id), [student.id]);
+  assert.equal((await fetch(`${baseUrl}/api/auth/session`, { headers: parentHeaders })).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/students`, { headers: parentHeaders })).status, 403);
+  assert.equal((await fetch(`${baseUrl}/api/auth/change-password`, {
+    method: "PUT", headers: { ...parentHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ currentPassword: first.password, newPassword: "new-password" }),
+  })).status, 403);
+  const second = await (await generate()).json();
+  assert.notEqual(second.password, first.password);
+  assert.equal((await fetch(`${baseUrl}/api/parent/portal`, { headers: parentHeaders })).status, 401);
+  assert.equal((await parentLogin(credentials)).status, 401);
+  const newLogin = await parentLogin({ ...credentials, password: second.password });
+  assert.equal(newLogin.status, 200);
+  const newCookie = newLogin.headers.get("set-cookie").split(";")[0];
+  assert.equal((await fetch(`${baseUrl}/api/auth/logout`, { method: "POST", headers: { Cookie: newCookie } })).status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: newCookie } })).status, 401);
+  const updated = readPortalDatabaseWorkbook(databasePath).getWorksheet("Students").getRow(row.number).getCell(column).value;
+  assert.notEqual(updated, hash);
+  const roster = await (await fetch(`${baseUrl}/api/students`, { headers: { Cookie: cookie } })).text();
+  assert.equal(roster.includes(first.password), false);
+  assert.equal(roster.includes(second.password), false);
+  assert.equal(roster.includes(updated), false);
+  const activeLogin = await parentLogin({ ...credentials, password: second.password });
+  const activeCookie = activeLogin.headers.get("set-cookie").split(";")[0];
+  const deleted = await fetch(`${baseUrl}/api/students/${encodeURIComponent(student.id)}`, {
+    method: "DELETE", headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ password: "secure-pass-123", confirmed: true }),
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal((await fetch(`${baseUrl}/api/auth/session`, { headers: { Cookie: activeCookie } })).status, 401);
+  const unknown = { ...credentials, lrn: "123456789099" };
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    assert.equal((await parentLogin(unknown)).status, 401);
+  }
+  const limited = await parentLogin(unknown);
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("retry-after")) > 0);
+});
+
+test("fictional teacher publication reaches the real Edge parent sign-in flow", {
+  skip: !process.env.PARENT_FIXTURE_INTEGRATION,
+}, async (context) => {
+  const fixtureId = process.env.PARENT_FIXTURE_INTEGRATION;
+  assert.match(fixtureId, /^[a-z0-9]{8,24}$/);
+  const databaseContainer = `avera-parent-flow-db-${fixtureId}`;
+  const network = `avera-parent-flow-${fixtureId}`;
+  const dockerJson = (...args) => JSON.parse(execFileSync("docker", args, { encoding: "utf8" }));
+  const [networkInfo] = dockerJson("network", "inspect", network);
+  assert.equal(networkInfo.Internal, true);
+  for (const name of [databaseContainer, `avera-parent-flow-rest-${fixtureId}`,
+    `avera-parent-flow-gateway-${fixtureId}`, `avera-parent-flow-edge-${fixtureId}`, `avera-parent-flow-auth-${fixtureId}`]) {
+    const [container] = dockerJson("inspect", name);
+    assert.deepEqual(Object.keys(container.NetworkSettings.Networks), [network]);
+    assert.equal(Object.values(container.NetworkSettings.Ports || {}).every((bindings) => !bindings || bindings.length === 0), true);
+  }
+  function privateRequest(url, options = {}) {
+    const args = ["exec", "-i", databaseContainer, "curl", "--silent", "--show-error",
+      "--request", options.method || "GET", "--write-out", "\n%{http_code}"];
+    for (const [name, value] of Object.entries(options.headers || {})) args.push("--header", `${name}: ${value}`);
+    if (options.body) args.push("--data-binary", "@-");
+    args.push(url);
+    const text = execFileSync("docker", args, { encoding: "utf8", input: options.body || "", maxBuffer: 8 * 1024 * 1024 });
+    const split = text.lastIndexOf("\n");
+    const status = Number(text.slice(split + 1));
+    const body = text.slice(0, split);
+    return new Response(status === 204 ? null : body, { status, headers: { "Content-Type": "application/json" } });
+  }
+  const onlineEmail = `teacher-${crypto.randomUUID()}@example.com`;
+  const onlinePassword = "fictional-online-password";
+  const signUp = privateRequest("http://parentauth:9999/signup", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: onlineEmail, password: onlinePassword }),
+  });
+  assert.equal(signUp.status, 200, await signUp.clone().text());
+  const teacherId = (await signUp.json()).user.id;
+  assert.match(teacherId, /^[0-9a-f-]{36}$/);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "parent-flow-"));
+  const migrationWorkbookPath = path.join(directory, "migration.xlsx");
+  const databasePath = path.join(directory, "database.sqlite");
+  await createEmptyTestWorkbook(migrationWorkbookPath);
+  let lastRpcFailure = "";
+  const server = createServer({
+    databasePath, migrationWorkbookPath, parentPublishingEnabled: true,
+    parentPublishingFetch: async (url, options) => {
+      const response = privateRequest(url.replace("https://fixture.supabase.co", "http://parentgateway:8000"), options);
+      if (url.includes("/rest/v1/rpc/") && !response.ok) lastRpcFailure = await response.clone().text();
+      return response;
+    },
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await fs.rm(directory, { recursive: true, force: true });
+    execFileSync("docker", ["exec", databaseContainer, "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1",
+      "-c", `delete from auth.users where id='${teacherId}';`]);
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const register = await fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Fictional Teacher", email: "fixture@example.test", password: "fictional-local-password", role: "teacher", grade: "Grade 5", extra: "TEST-ROOM" }),
+  });
+  assert.equal(register.status, 201, await register.clone().text());
+  const cookie = register.headers.get("set-cookie").split(";")[0];
+  const teacher = (await register.json()).user;
+  const write = (route, data, method = "POST") => fetch(`${baseUrl}${route}`, {
+    method, headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(data),
+  });
+  const add = async (firstName, lrn) => {
+    const response = await write("/api/students", { firstName, lastName: "Example", gender: "Female", lrn, birthdate: "2016-01-15" });
+    assert.equal(response.status, 201, await response.clone().text());
+    return (await response.json()).student;
+  };
+  const student = await add("Fictional", "123456789012");
+  const otherStudent = await add("Other", "123456789013");
+  const credentialsUrl = `${baseUrl}/api/students/${encodeURIComponent(student.id)}/parent-credentials`;
+  const generate = () => fetch(credentialsUrl, { method: "POST", headers: { Cookie: cookie } });
+  const initialPassword = (await (await generate()).json()).password;
+  const profile = await write("/api/teacher/profile", {
+    name: "Fictional Teacher", email: "fixture@example.test", classroomNumber: "TEST-ROOM",
+    grade: "Grade 5", schoolYear: "2026-2027", firstDayOfSchool: "2025-01-01", endOfSchoolYear: "2027-04-30",
+  }, "PUT");
+  assert.equal(profile.status, 200, await profile.clone().text());
+  for (const [route, data] of [
+    ["/api/grades/subject", { studentId: student.id, term: "Term 1", subject: "mathematics", grade: 91 }],
+    ["/api/reading-assessments", { studentId: student.id, period: "BOSY", levels: { English: "Independent", Filipino: "Instructional" } }],
+    ["/api/attendance", { date: "2026-10-01", records: [
+      { studentId: student.id, status: "Present" }, { studentId: otherStudent.id, status: "Present" },
+    ] }],
+  ]) {
+    const response = await write(route, data);
+    assert.equal(response.status, 200, await response.clone().text());
+  }
+  const publication = {
+    confirmed: true, projectUrl: "https://fixture.supabase.co", publicKey: "sb_publishable_test",
+    email: onlineEmail, password: onlinePassword,
+  };
+  const publish = () => write("/api/parent-publishing/publish", publication);
+  const badTeacher = await write("/api/parent-publishing/publish", { ...publication, password: "wrong-online-password" });
+  assert.equal(badTeacher.status, 401);
+  let published = await publish();
+  assert.equal(published.status, 502);
+  assert.match(lastRpcFailure, /Teacher account is not approved/);
+  execFileSync("docker", ["exec", databaseContainer, "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1",
+    "-c", `insert into parent_portal_private.approved_teachers(user_id) values ('${teacherId}');`]);
+  published = await publish();
+  assert.equal(published.status, 200, `${await published.clone().text()} Fixture RPC: ${lastRpcFailure}`);
+
+  const preflight = execFileSync("docker", ["exec", databaseContainer, "curl", "--silent", "--show-error",
+    "--dump-header", "-", "--output", "/dev/null", "--request", "OPTIONS",
+    "--header", "Origin: https://parents.example.test", "--header", "Access-Control-Request-Method: POST",
+    "--header", "Access-Control-Request-Headers: apikey, content-type", "http://parentedge:9000/login"], { encoding: "utf8" });
+  assert.match(preflight, /access-control-allow-origin:\s*https:\/\/parents\.example\.test/i);
+  const edge = (path, method, body, token) => privateRequest(`http://parentedge:9000/${path}`, {
+    method, headers: {
+      Origin: "https://parents.example.test", ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    }, ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const parentCredentials = { lrn: student.lrn, classCode: teacher.classCode, password: initialPassword };
+  assert.equal(edge("login", "POST", { ...parentCredentials, password: "wrong" }).status, 401);
+  assert.equal(edge("login", "POST", { ...parentCredentials, lrn: "123456789013" }).status, 401);
+  const login = edge("login", "POST", parentCredentials);
+  assert.equal(login.status, 200, await login.clone().text());
+  const token = (await login.json()).token;
+  const session = await edge("session", "GET", null, token).json();
+  assert.deepEqual(session.learners.map((learner) => learner.id), [student.id]);
+  assert.equal(session.learners[0].grades["Term 1"].mathematics, 91);
+  assert.equal(session.learners[0].reading.BOSY.English.level, "Independent");
+  assert.equal(session.learners[0].attendance[0].status, "Present");
+  assert.equal(JSON.stringify(session).includes(otherStudent.name), false);
+  assert.equal(Object.hasOwn(session.learners[0], "passwordHash"), false);
+  class ParentElement {
+    constructor() { this.children = []; this.listeners = {}; this.value = ""; this.hidden = false; this.textContent = ""; }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; this.textContent = ""; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+  }
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, new ParentElement());
+    return elements.get(id);
+  };
+  let websiteToken;
+  const siteSource = await fs.readFile(path.join(__dirname, "..", "parent-site", "portal.js"), "utf8");
+  vm.runInNewContext(siteSource, {
+    document: { getElementById: get, createElement: () => new ParentElement(), addEventListener() {} },
+    window: {
+      PARENT_PORTAL_CONFIG: { enabled: true, projectUrl: "https://fixture.supabase.co", publishableKey: "sb_publishable_test" },
+      setTimeout: () => 1, clearTimeout() {},
+    },
+    URL, AbortSignal,
+    fetch: async (url, options) => {
+      const pathName = new URL(url).pathname.split("/").pop();
+      const headers = { ...options.headers, Origin: "https://parents.example.test" };
+      if (pathName === "session") websiteToken = headers.Authorization.slice(7);
+      return privateRequest(`http://parentedge:9000/${pathName}`, { ...options, headers });
+    },
+  });
+  get("lrn").value = student.lrn;
+  get("classCode").value = teacher.classCode;
+  get("password").value = initialPassword;
+  await get("signInForm").listeners.submit({ preventDefault() {} });
+  assert.equal(get("dashboard").hidden, false);
+  assert.equal(get("dashboardTitle").textContent, student.name);
+  assert.ok(get("gradesTable").children[1].children.some((row) =>
+    row.children[0].textContent === "Mathematics" && row.children[1].textContent === "91"));
+  assert.equal(get("readingCards").children[0].children[1].children[1].textContent, "Independent");
+  assert.equal(get("attendanceTable").children[1].children[0].children[1].textContent, "Present");
+  await get("signOut").listeners.click();
+  assert.equal(get("dashboard").hidden, true);
+  assert.equal(edge("session", "GET", null, websiteToken).status, 401);
+  assert.equal(edge("logout", "POST", null, token).status, 200);
+  assert.equal(edge("session", "GET", null, token).status, 401);
+  const activeToken = (await edge("login", "POST", parentCredentials).json()).token;
+  const replacementPassword = (await (await generate()).json()).password;
+  published = await publish();
+  assert.equal(published.status, 200, await published.clone().text());
+  assert.equal(edge("session", "GET", null, activeToken).status, 401);
+  assert.equal(edge("login", "POST", parentCredentials).status, 401);
+  const replacement = edge("login", "POST", { ...parentCredentials, password: replacementPassword });
+  assert.equal(replacement.status, 200, await replacement.clone().text());
+  const replacementToken = (await replacement.json()).token;
+  const removed = await write("/api/parent-publishing/unpublish", { ...publication, classCode: teacher.classCode });
+  assert.equal(removed.status, 200, await removed.clone().text());
+  assert.equal((await removed.json()).removed, true);
+  assert.equal(edge("session", "GET", null, replacementToken).status, 401);
+});
+
+test("student preview displays generated credentials once and confirms resets", async () => {
+  const source = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const showSource = source.match(/  function showStudentDetail\(student\)\{[\s\S]*?\n  \}\n\n  function filterStudentRows/);
+  assert.ok(showSource);
+  class Element {
+    constructor() { this.children = []; this.listeners = {}; this.textContent = ""; this.style = {}; }
+    append(...children) { this.children.push(...children); }
+    appendChild(child) { this.children.push(child); }
+    replaceChildren() { this.children = []; }
+    addEventListener(event, callback) { this.listeners[event] = callback; }
+    setAttribute() {}
+    scrollIntoView() {}
+  }
+  const view = new Element();
+  let generated = false;
+  let posts = 0;
+  let confirmed = false;
+  const show = vm.runInNewContext(`${showSource[0].replace(/\n\n  function filterStudentRows$/, "")}; showStudentDetail`, {
+    document: { createElement: () => new Element() },
+    $: () => view,
+    studentFields: [],
+    loadStudentAbsences() {},
+    loadStudentPhilIriProgress() {},
+    setStudentListVisible() {},
+    window: { confirm: () => confirmed },
+    api: async (_url, options) => {
+      if (options) {
+        generated = true;
+        posts += 1;
+        return { generated, password: `secret-${posts}` };
+      }
+      return { generated };
+    },
+  });
+  const student = { id: "1", lrn: "123456789012", firstName: "Test", lastName: "Learner" };
+  show(student);
+  await new Promise((resolve) => setImmediate(resolve));
+  let section = view.children[view.children.length - 1];
+  assert.equal(section.children[2].children[0].children[1].textContent, student.lrn);
+  const password = section.children[2].children[1].children[1];
+  const button = section.children[3];
+  assert.equal(password.textContent, "Not generated");
+  await button.listeners.click();
+  assert.equal(password.textContent, "secret-1");
+  await button.listeners.click();
+  assert.equal(posts, 1);
+  show(student);
+  await new Promise((resolve) => setImmediate(resolve));
+  section = view.children[view.children.length - 1];
+  assert.equal(section.children[2].children[1].children[1].textContent, "Previously generated; not shown again");
+  confirmed = true;
+  await section.children[3].listeners.click();
+  assert.equal(section.children[2].children[1].children[1].textContent, "secret-2");
+});
+
 test("student absence summary is school-year scoped and includes saved reasons", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "student-absences-"));
   const migrationWorkbookPath = path.join(directory, "migration.xlsx");
@@ -4568,8 +5035,8 @@ test("registrations persist in the workbook and can sign in after a restart", as
   assert.doesNotMatch(portalPage, /id="authAccountType"/);
   assert.match(portalPage, /var accountType=entryType==="parents"\?"parent":"teacher"/);
   assert.match(portalPage, /id="parentClassCodeWrap" hidden/);
-  assert.doesNotMatch(portalPage, /Parent access|studentParentAccount|student-parent-link-controls|student-parent-link-help/);
-  assert.doesNotMatch(portalPage, /\/api\/students\/"\+encodeURIComponent\(student\.id\)\+"\/parent/);
+  assert.doesNotMatch(portalPage, /studentParentAccount|student-parent-link-controls|student-parent-link-help/);
+  assert.doesNotMatch(portalPage, /\/api\/students\/"\+encodeURIComponent\(student\.id\)\+"\/parent"/);
   assert.doesNotMatch(portalPage, /id="extraWrap"|id="extraLabel"|id="extraHint"/);
   assert.match(portalPage, /role:role,[\s\S]*?extra:isParent\?classCode:undefined/);
   assert.match(portalPage, /querySelectorAll\("\.attendance-day-select"\)\)[\s\S]*?select\.value!==""/);

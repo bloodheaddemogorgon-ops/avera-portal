@@ -4127,6 +4127,8 @@ function createServer(options = {}) {
   let workbookQueue = Promise.resolve();
   const sessions = new Map();
   const authRateLimiter = options.authRateLimiter || createAuthRateLimiter();
+  const parentPublishingEnabled = options.parentPublishingEnabled === true
+    || (options.parentPublishingEnabled !== false && process.env.PARENT_PUBLISHING_ENABLED === "true");
   let database = null;
   let databaseInitialization = null;
   let appearanceTheme = null;
@@ -4383,9 +4385,13 @@ function createServer(options = {}) {
     if (!session?.sessionId) return;
     await serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
-      const { sheet, columns } = getUserSheet(workbook);
       const storedSession = sessions.get(session.sessionId);
       if (!storedSession) return;
+      if (storedSession.learnerSignIn) {
+        if (!findLearnerSessionStudent(workbook, storedSession)) sessions.delete(session.sessionId);
+        return;
+      }
+      const { sheet, columns } = getUserSheet(workbook);
 
       let accountRow = null;
       for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber += 1) {
@@ -4855,9 +4861,94 @@ function createServer(options = {}) {
       adminClassId: user.classId,
       adminClassCode: user.classCode || "",
       adminName: user.name,
+      learnerSignIn: user.learnerSignIn === true,
+      learnerId: user.learnerId,
+      learnerLrn: user.learnerLrn,
+      learnerPasswordHash: user.learnerPasswordHash,
+      learnerTeacherId: user.learnerTeacherId,
+      learnerClassCode: user.learnerClassCode,
       expiresAt: Date.now() + SESSION_DURATION_MS,
     });
     createSessionCookie(response, sessionId, request);
+  }
+
+  function findLearnerSessionStudent(workbook, session) {
+    const { sheet: classes, columns: classColumns } = getClassSheet(workbook);
+    let classroom = null;
+    for (let i = 2; i <= classes.rowCount; i += 1) {
+      const row = classes.getRow(i);
+      if (cellText(row.getCell(classColumns.id).value) === session.classId
+        && cellText(row.getCell(classColumns.teacherId).value) === session.learnerTeacherId
+        && cellText(row.getCell(classColumns.code).value).toLowerCase() === session.learnerClassCode) {
+        classroom = row;
+        break;
+      }
+    }
+    if (!classroom) return null;
+    const { sheet, columns } = getStudentSheet(workbook);
+    const hashColumn = headerColumns(sheet).get(normalizeHeader("Future parent access password hash"));
+    if (!hashColumn) return null;
+    let student = null;
+    let matches = 0;
+    for (let i = 2; i <= sheet.rowCount; i += 1) {
+      const row = sheet.getRow(i);
+      if (cellText(row.getCell(columns.classId).value) !== session.classId
+        || cellText(row.getCell(columns.teacherUserId).value) !== session.learnerTeacherId
+        || cellText(row.getCell(columns.lrn).value) !== session.learnerLrn) continue;
+      matches += 1;
+      if (cellText(row.getCell(columns.id).value) === session.learnerId
+        && cellText(row.getCell(hashColumn).value) === session.learnerPasswordHash) student = row;
+    }
+    return matches === 1 ? student : null;
+  }
+
+  async function loginParentLearner(data) {
+    const lrn = typeof data.lrn === "string" ? data.lrn.trim() : "";
+    const classCode = typeof data.classCode === "string" ? data.classCode.trim().toLowerCase() : "";
+    const password = typeof data.password === "string" ? data.password : "";
+    if (!/^\d{12}$/.test(lrn) || !classCode || classCode.length > 100 || !password || password.length > 256) {
+      throw new HttpError(401, "LRN, password, or class code doesn't match.");
+    }
+    return serializeWorkbook(async () => {
+      const workbook = await readDatabaseWorkbook();
+      const { sheet: classes, columns: classColumns } = getClassSheet(workbook);
+      const matchingClasses = [];
+      for (let i = 2; i <= classes.rowCount; i += 1) {
+        const row = classes.getRow(i);
+        if (cellText(row.getCell(classColumns.code).value).toLowerCase() === classCode) matchingClasses.push(row);
+      }
+      if (matchingClasses.length !== 1) throw new HttpError(401, "LRN, password, or class code doesn't match.");
+      const classroom = matchingClasses[0];
+      const classId = cellText(classroom.getCell(classColumns.id).value);
+      const teacherId = cellText(classroom.getCell(classColumns.teacherId).value);
+      const { sheet, columns } = getStudentSheet(workbook);
+      const hashColumn = headerColumns(sheet).get(normalizeHeader("Future parent access password hash"));
+      const matches = [];
+      for (let i = 2; i <= sheet.rowCount; i += 1) {
+        const row = sheet.getRow(i);
+        if (cellText(row.getCell(columns.classId).value) === classId
+          && cellText(row.getCell(columns.teacherUserId).value) === teacherId
+          && cellText(row.getCell(columns.lrn).value) === lrn) matches.push(row);
+      }
+      const row = matches.length === 1 ? matches[0] : null;
+      const hash = row && hashColumn ? cellText(row.getCell(hashColumn).value) : "";
+      if (!hash || !await verifyPassword(password, hash)) {
+        throw new HttpError(401, "LRN, password, or class code doesn't match.");
+      }
+      const learnerId = cellText(row.getCell(columns.id).value);
+      return { user: {
+        id: `learner:${classId}:${learnerId}`,
+        name: "Parent / Guardian",
+        role: "parent",
+        classId,
+        learnerSignIn: true,
+        learnerId,
+        learnerLrn: lrn,
+        learnerPasswordHash: hash,
+        learnerTeacherId: teacherId,
+        learnerClassCode: classCode,
+      } };
+    });
   }
 
   async function register(data) {
@@ -5806,12 +5897,17 @@ function createServer(options = {}) {
     });
   }
 
-  async function getParentPortal(session) {
+  async function getParentPortal(session, publicationPreview = false, includeCredentials = false) {
+    if (includeCredentials && !publicationPreview) throw new Error("Credentials require a teacher publication.");
     return serializeWorkbook(async () => {
       const workbook = await readDatabaseWorkbook();
       const { sheet: userSheet, columns: userColumns } = getUserSheet(workbook);
       let parent = null;
-      for (let rowNumber = 2; rowNumber <= userSheet.rowCount; rowNumber += 1) {
+      if (!publicationPreview && session.learnerSignIn && !findLearnerSessionStudent(workbook, session)) {
+        sessions.delete(session.sessionId);
+        throw new HttpError(401, "Your session has expired. Sign in again.");
+      }
+      for (let rowNumber = 2; !publicationPreview && !session.learnerSignIn && rowNumber <= userSheet.rowCount; rowNumber += 1) {
         const row = userSheet.getRow(rowNumber);
         if (
           cellText(row.getCell(userColumns.id).value) === session.userId
@@ -5823,7 +5919,7 @@ function createServer(options = {}) {
           break;
         }
       }
-      if (!parent) throw new HttpError(404, "The parent account could not be found.");
+      if (!publicationPreview && !parent && !session.learnerSignIn) throw new HttpError(404, "The parent account could not be found.");
 
       const { sheet: classSheet, columns: classColumns } = getClassSheet(workbook);
       let classroom = null;
@@ -5836,13 +5932,20 @@ function createServer(options = {}) {
             teacherId: cellText(row.getCell(classColumns.teacherId).value),
             grade: cellText(row.getCell(classColumns.grade).value),
             strand: cellText(row.getCell(classColumns.strand).value),
+            code: cellText(row.getCell(classColumns.code).value),
           };
           break;
         }
       }
       if (!classroom) throw new HttpError(404, "The class linked to this parent account could not be found.");
+      if (publicationPreview && classroom.teacherId !== session.userId) {
+        throw new HttpError(403, "Only the class teacher can preview parent publication.");
+      }
 
       const { sheet: studentSheet, columns: studentColumns } = getStudentSheet(workbook);
+      const passwordColumn = includeCredentials
+        ? headerColumns(studentSheet).get(normalizeHeader("Future parent access password hash"))
+        : null;
       const learners = [];
       const learnersById = new Map();
       for (let rowNumber = 2; rowNumber <= studentSheet.rowCount; rowNumber += 1) {
@@ -5850,12 +5953,16 @@ function createServer(options = {}) {
         if (
           cellText(row.getCell(studentColumns.classId).value) !== session.classId
           || cellText(row.getCell(studentColumns.teacherUserId).value) !== classroom.teacherId
-          || cellText(row.getCell(studentColumns.parentUserId).value) !== session.userId
+          || (!publicationPreview && (session.learnerSignIn
+            ? cellText(row.getCell(studentColumns.id).value) !== session.learnerId
+            : cellText(row.getCell(studentColumns.parentUserId).value) !== session.userId))
         ) continue;
         const learner = {
           id: cellText(row.getCell(studentColumns.id).value),
           name: cellText(row.getCell(studentColumns.name).value),
-          profile: STUDENT_FIELDS.filter(([key]) => key !== "teacherUserId").map(([key, label]) => {
+          profile: STUDENT_FIELDS.filter(([key]) => publicationPreview
+            ? ["lrn", "firstName", "middleName", "lastName"].includes(key)
+            : key !== "teacherUserId").map(([key, label]) => {
             const value = row.getCell(studentColumns[key]).value;
             return {
               label,
@@ -5884,6 +5991,19 @@ function createServer(options = {}) {
           ])),
           attendance: [],
         };
+        if (publicationPreview) {
+          learner.profile.push(
+            { label: "Grade", value: classroom.grade },
+            { label: "Section", value: cellText(row.getCell(studentColumns.section).value) },
+          );
+        }
+        if (includeCredentials) {
+          learner.lrn = cellText(row.getCell(studentColumns.lrn).value);
+          if (!/^\d{12}$/.test(learner.lrn)) {
+            throw new HttpError(400, "Every student needs a valid 12-digit LRN before publishing.");
+          }
+          learner.passwordHash = passwordColumn ? cellText(row.getCell(passwordColumn).value) || null : null;
+        }
         learners.push(learner);
         learnersById.set(learner.id, learner);
       }
@@ -6014,9 +6134,9 @@ function createServer(options = {}) {
         learner.attendance.sort((left, right) => right.date.localeCompare(left.date));
       }
 
-      return {
-        parentName: cellText(parent.getCell(userColumns.name).value),
-        email: cellText(parent.getCell(userColumns.email).value),
+      const result = {
+        parentName: parent ? cellText(parent.getCell(userColumns.name).value) : session.name,
+        email: parent ? cellText(parent.getCell(userColumns.email).value) : "",
         classroomNumber: classroom.number,
         grade: classroom.grade,
         teacherName: classroom.teacherName,
@@ -6028,7 +6148,117 @@ function createServer(options = {}) {
         readingPeriods: READING_PERIODS,
         readingLanguages: READING_LANGUAGES,
       };
+      if (includeCredentials) {
+        if (!classroom.code) throw new HttpError(400, "This class does not have a class code.");
+        const lrns = learners.map((learner) => learner.lrn);
+        if (new Set(lrns).size !== lrns.length) throw new HttpError(400, "Students must have unique LRNs before publishing.");
+        delete result.parentName;
+        delete result.email;
+        return { classCode: classroom.code, snapshot: result };
+      }
+      return result;
     });
+  }
+
+  async function updateOnlineParentSnapshot(session, data, remove = false) {
+    if (data.confirmed !== true) throw new HttpError(400, "Confirm the online action before continuing.");
+    let url;
+    try {
+      url = new URL(typeof data.projectUrl === "string" ? data.projectUrl.trim() : "");
+    } catch (error) {
+      if (error instanceof TypeError) throw new HttpError(400, "Enter a valid Supabase project URL.");
+      throw error;
+    }
+    if (url.protocol !== "https:" || !/^[a-z0-9-]+\.supabase\.co$/i.test(url.hostname)
+      || url.username || url.password || url.port || url.pathname !== "/" || url.search || url.hash) {
+      throw new HttpError(400, "Enter the HTTPS URL of your Supabase project.");
+    }
+    const publicKey = typeof data.publicKey === "string" ? data.publicKey.trim() : "";
+    const email = typeof data.email === "string" ? data.email.trim() : "";
+    const password = typeof data.password === "string" ? data.password : "";
+    if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(publicKey) || publicKey.length > 200
+      || !email || email.length > 254 || !password || password.length > 256) {
+      throw new HttpError(400, "Enter your publishable key and online teacher account details.");
+    }
+    const prepared = remove ? null : await getParentPortal(session, true, true);
+    const classCode = remove && typeof data.classCode === "string" ? data.classCode.trim() : prepared?.classCode;
+    if (!classCode || classCode.length > 100) throw new HttpError(400, "Enter a valid class code.");
+    const onlineFetch = options.parentPublishingFetch || fetch;
+    const headers = { apikey: publicKey, "Content-Type": "application/json" };
+    let login;
+    try {
+      login = await onlineFetch(`${url.origin}/auth/v1/token?grant_type=password`, {
+        method: "POST", headers, body: JSON.stringify({ email, password }),
+        redirect: "error", signal: AbortSignal.timeout(20000),
+      });
+    } catch {
+      throw new HttpError(502, "Cannot reach the online teacher sign-in service.");
+    }
+    if (login.status === 429) throw new HttpError(429, "Too many online sign-in attempts. Try again later.");
+    if (login.status === 400 || login.status === 401) throw new HttpError(401, "Online teacher sign-in failed. Check your account and try again.");
+    if (!login.ok) throw new HttpError(502, "The online sign-in service is unavailable.");
+    let auth;
+    try {
+      auth = await login.json();
+    } catch {
+      throw new HttpError(502, "The online sign-in service returned an invalid response.");
+    }
+    if (typeof auth?.access_token !== "string" || !auth.access_token || auth.access_token.length > 8192) {
+      throw new HttpError(502, "The online service did not return a teacher session.");
+    }
+    const authenticatedHeaders = { ...headers, Authorization: `Bearer ${auth.access_token}` };
+    let result;
+    let operationError;
+    try {
+      let updated;
+      try {
+        updated = await onlineFetch(`${url.origin}/rest/v1/rpc/${remove ? "unpublish_parent_snapshot" : "publish_parent_snapshot"}`, {
+          method: "POST", headers: authenticatedHeaders,
+          body: JSON.stringify(remove ? { p_class_code: classCode } : {
+            p_local_class_id: classCode.toLowerCase(), p_class_code: classCode, p_snapshot: prepared.snapshot,
+          }),
+          redirect: "error", signal: AbortSignal.timeout(20000),
+        });
+      } catch {
+        throw new HttpError(502, "The online request could not be confirmed. It may have succeeded; check before trying again.");
+      }
+      if (!updated.ok) {
+        throw new HttpError(502, "The online service rejected the request. Check that the teacher is approved and the class code is available.");
+      }
+      let value;
+      try {
+        value = await updated.json();
+      } catch {
+        throw new HttpError(502, "The online service did not confirm the result. It may have succeeded; check before trying again.");
+      }
+      if (remove) {
+        if (typeof value !== "boolean") throw new HttpError(502, "The online service did not confirm removal. It may have succeeded; check before trying again.");
+        result = { removed: value };
+      } else {
+        if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) {
+          throw new HttpError(502, "The online service did not confirm publication. It may have succeeded; check before trying again.");
+        }
+        result = { publishedAt: value, students: prepared.snapshot.learners.length };
+      }
+    } catch (error) {
+      operationError = error;
+    }
+    let sessionEnded = false;
+    try {
+      const logout = await onlineFetch(`${url.origin}/auth/v1/logout?scope=local`, {
+        method: "POST", headers: authenticatedHeaders, redirect: "error", signal: AbortSignal.timeout(20000),
+      });
+      sessionEnded = logout.ok;
+    } catch {
+      sessionEnded = false;
+    }
+    if (operationError) {
+      if (!sessionEnded && operationError instanceof HttpError) {
+        operationError.message += " The online teacher session could not be closed.";
+      }
+      throw operationError;
+    }
+    return { ...result, sessionEnded };
   }
 
   async function unlinkStudentParent(session, studentId) {
@@ -6043,6 +6273,29 @@ function createServer(options = {}) {
       student.getCell(studentColumns.parentUserId).value = null;
       await saveDatabaseWorkbook(workbook);
       return { unlinked: true };
+    });
+  }
+
+  async function studentParentCredentials(session, studentId, generate) {
+    if (!studentId || studentId.length > 40) {
+      throw new HttpError(400, "Choose a student from your class roster.");
+    }
+    return serializeWorkbook(async () => {
+      const workbook = await readDatabaseWorkbook();
+      const { sheet, columns } = getStudentSheet(workbook);
+      const student = findOwnedStudent(sheet, columns, session, studentId);
+      const lrn = cellText(student.getCell(columns.lrn).value);
+      if (!/^\d{12}$/.test(lrn)) throw new HttpError(400, "This student needs a valid 12-digit LRN.");
+      const passwordColumn = ensureColumn(sheet, headerColumns(sheet), "Future parent access password hash");
+      const passwordCell = student.getCell(passwordColumn);
+      if (!generate) return { studentId: lrn, generated: Boolean(cellText(passwordCell.value)) };
+      const password = crypto.randomBytes(18).toString("base64url");
+      if (!cellText(student.getCell(columns.teacherUserId).value)) {
+        student.getCell(columns.teacherUserId).value = session.userId;
+      }
+      passwordCell.value = await hashPassword(password);
+      await saveDatabaseWorkbook(workbook);
+      return { studentId: lrn, generated: true, password };
     });
   }
 
@@ -12624,6 +12877,13 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         await refreshSessionAccount(currentSession);
       }
       const refreshedSession = url.pathname.startsWith("/api/") ? getSession(request) : null;
+      const learnerSessionRoute = (request.method === "GET" && [
+        "/api/auth/session", "/api/parent/portal", "/api/health", "/api/preferences/appearance",
+      ].includes(url.pathname))
+        || (request.method === "POST" && url.pathname === "/api/auth/logout");
+      if (refreshedSession?.learnerSignIn && !learnerSessionRoute) {
+        throw new HttpError(403, "This parent sign-in can only access the learner portal.");
+      }
       const allowedDuringPasswordChange = (request.method === "GET" && url.pathname === "/api/auth/session")
         || (request.method === "POST" && url.pathname === "/api/auth/logout")
         || (request.method === "PUT" && url.pathname === "/api/auth/change-password")
@@ -12815,6 +13075,28 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
         return;
       }
 
+      if (request.method === "POST" && url.pathname === "/api/auth/parent-login") {
+        const data = await readJson(request);
+        const accountKey = `learner:${typeof data.lrn === "string" ? data.lrn.trim().slice(0, 12) : ""}`;
+        const reservation = authRateLimiter.reserveAttempt(getClientAddress(request), accountKey);
+        if (reservation.retryAfterSeconds > 0) {
+          response.setHeader("Retry-After", String(reservation.retryAfterSeconds));
+          throw new HttpError(429, "Too many sign-in attempts. Wait before trying again.");
+        }
+        let result;
+        try {
+          result = await loginParentLearner(data);
+        } catch (error) {
+          if (!(error instanceof HttpError && error.status === 401)) reservation.cancel();
+          throw error;
+        }
+        reservation.cancel();
+        authRateLimiter.clearAccount(accountKey);
+        openSession(response, request, result.user);
+        sendJson(response, 200, { user: { name: result.user.name, role: "parent", learnerSignIn: true } });
+        return;
+      }
+
       if (request.method === "GET" && url.pathname === "/api/auth/session") {
         const session = getSession(request);
         if (!session) {
@@ -12830,6 +13112,7 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
             isAdmin: session.isAdmin,
             mustChangePassword: session.mustChangePassword,
             activeClassId: session.classId,
+            learnerSignIn: session.learnerSignIn,
           },
         });
         return;
@@ -12884,6 +13167,30 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
 
       if (request.method === "GET" && url.pathname === "/api/parent/portal") {
         sendJson(response, 200, await getParentPortal(requireParentSession(request)));
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/parent-publishing/preview") {
+        sendJson(response, 200, await getParentPortal(requireTeacherSession(request), true));
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/parent-publishing/status") {
+        requireTeacherSession(request);
+        sendJson(response, 200, { enabled: parentPublishingEnabled });
+        return;
+      }
+
+      if (request.method === "POST" && ["/api/parent-publishing/publish", "/api/parent-publishing/unpublish"].includes(url.pathname)) {
+        const session = requireTeacherSession(request);
+        if (!parentPublishingEnabled) throw new HttpError(503, "Online publishing is not enabled.");
+        const contentType = (request.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+        const fetchSite = request.headers["sec-fetch-site"];
+        if (contentType !== "application/json" || (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none")) {
+          throw new HttpError(403, "The publication request must come from the teacher portal.");
+        }
+        sendJson(response, 200, await updateOnlineParentSnapshot(session, await readJson(request),
+          url.pathname.endsWith("/unpublish")));
         return;
       }
 
@@ -13452,6 +13759,17 @@ if(printAllPreview)printAllPreview.addEventListener("click",async function(){
       if (request.method === "GET" && url.pathname === "/api/students") {
         const session = requireTeacherSession(request);
         sendJson(response, 200, await listStudents(session));
+        return;
+      }
+
+      const studentCredentialsMatch = url.pathname.match(/^\/api\/students\/([^/]+)\/parent-credentials$/);
+      if (studentCredentialsMatch && (request.method === "GET" || request.method === "POST")) {
+        const session = requireTeacherSession(request);
+        sendJson(response, 200, await studentParentCredentials(
+          session,
+          decodeURIComponent(studentCredentialsMatch[1]),
+          request.method === "POST",
+        ));
         return;
       }
 

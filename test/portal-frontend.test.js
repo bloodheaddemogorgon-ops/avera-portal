@@ -27,6 +27,89 @@ function normalizeSource(source) {
   return source.replace(/\r\n/g, "\n");
 }
 
+test("parent publishing check stays local and reports failures", async () => {
+  const script = normalizeSource(await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"));
+  const source = script.match(/  \(function\(\)\{\n    var button=\$\("checkParentPublishingButton"\);[\s\S]*?\n  \}\)\(\);/);
+  assert.ok(source);
+  const button = { addEventListener(_event, listener) { this.click = listener; } };
+  const notice = {
+    textContent: "",
+    classList: {
+      error: false,
+      add() { this.error = true; },
+      remove() { this.error = false; },
+    },
+  };
+  let fails = false;
+  const requests = [];
+  vm.runInNewContext(source[0], {
+    $: (id) => id === "checkParentPublishingButton" ? button : notice,
+    api: async (url) => {
+      requests.push(url);
+      if (fails) throw new Error("Offline");
+      return { learners: [{}, {}] };
+    },
+  });
+  await button.click();
+  assert.deepEqual(requests, ["/api/parent-publishing/preview"]);
+  assert.match(notice.textContent, /2 students.*No records have been uploaded/);
+  assert.equal(button.disabled, false);
+  fails = true;
+  await button.click();
+  assert.match(notice.textContent, /Unable to check class records: Offline/);
+  assert.equal(notice.classList.error, true);
+  assert.equal(button.disabled, false);
+});
+
+test("online publishing requires confirmation and clears the teacher password", async () => {
+  const script = normalizeSource(await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8"));
+  const source = script.match(/  \(function\(\)\{\n    var details=\$\("onlinePublishingDetails"\);[\s\S]*?\n  \}\)\(\);/);
+  assert.ok(source);
+  const elements = {};
+  const $ = (id) => elements[id] ||= {
+    value: "", hidden: false, disabled: false, open: false, textContent: "",
+    classList: { toggle() {} },
+    addEventListener(name, callback) { this[name] = callback; },
+    reportValidity: () => true,
+  };
+  const requests = [];
+  const confirmations = [];
+  let confirmed = false;
+  vm.runInNewContext(source[0], {
+    $, window: { confirm: (message) => { confirmations.push(message); return confirmed; } }, AbortSignal,
+    api: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith("/status")) return { enabled: true };
+      return url.endsWith("/unpublish") ? { removed: true, sessionEnded: true }
+        : { students: 2, sessionEnded: true };
+    },
+  });
+  $("onlinePublishingDetails").open = true;
+  await $("onlinePublishingDetails").toggle();
+  assert.equal($("onlinePublishingForm").hidden, false);
+  $("onlineTeacherPassword").value = "fictional-password";
+  $("onlinePublishingForm").submit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  assert.equal($("onlineTeacherPassword").value, "fictional-password");
+  confirmed = true;
+  $("onlinePublishingForm").submit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests[1].url, "/api/parent-publishing/publish");
+  assert.equal(JSON.parse(requests[1].options.body).confirmed, true);
+  assert.equal($("onlineTeacherPassword").value, "");
+  assert.match($("onlinePublishingNotice").textContent, /2 student records published/);
+  $("onlineTeacherPassword").value = "fictional-password";
+  $("removeOnlineClassCode").value = "OLD-CODE";
+  $("unpublishParentRecords").click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests[2].url, "/api/parent-publishing/unpublish");
+  assert.equal(JSON.parse(requests[2].options.body).classCode, "OLD-CODE");
+  assert.match(confirmations[2], /published online data/);
+  assert.match(confirmations[2], /will not be changed or deleted/);
+  assert.equal($("onlineTeacherPassword").value, "");
+});
+
 test("nutrition and RMA cycle tabs keep their own handlers and selection", async () => {
   const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
   const nutritionSwitch = script.match(/function selectNutritionalCycle\(cycle,focusTab\)\{[\s\S]*?\n  \}/);
@@ -355,13 +438,44 @@ test("sidebar stays open after navigation and toggle controls its state", async 
   assert.match(sidebarState[1], /querySelector\("\.sr-only"\)\.textContent=label/);
   assert.match(script, /sidebarMobileQuery\.addEventListener\("change"/);
   assert.match(script, /function closeSidebar\(\)\{\s*setSidebarOpen\(false\);\s*\}/);
-  assert.match(script, /function showParentSection\(targetId\)[\s\S]*?if\(selected\)focusContentSection\(section\)/);
+  assert.match(script, /function showParentSection\(targetId\)[\s\S]*?focusContentSection\(\$\(targetId\)\)/);
   assert.doesNotMatch(script, /closeSidebar\(\);\s*\$\("workspace"\)\.scrollTop=0;\s*focusWorkspacePage\(page\)/);
   const parentNavigation = script.match(/document\.querySelectorAll\("\[data-parent-target\]"\)\.forEach\(function\(button\)\{([\s\S]*?)\n  \}\);/);
   assert.ok(parentNavigation, "parent navigation handlers exist");
   assert.doesNotMatch(parentNavigation[1], /closeSidebar\(\)/);
   assert.match(script, /\$\("menuToggle"\)\.onclick=function\(\)\{[\s\S]*?setSidebarOpen\(!isOpen\)/);
   assert.match(styles, /\.portal-view\.sidebar-collapsed \.sidebar\{flex-basis:0;width:0/);
+});
+
+test("parent record navigation keeps both menus synchronized", async () => {
+  const script = await fs.readFile(path.join(__dirname, "..", "assets", "portal.js"), "utf8");
+  const source = script.match(/function showParentSection\(targetId\)\{[\s\S]*?\n  \}/);
+  assert.ok(source);
+  const targets = ["parentStudentInfo", "parentGradesSection", "parentReadingSection", "parentAttendanceSection"];
+  const sections = Object.fromEntries(targets.map((target) => [target, { hidden: false }]));
+  const buttons = [...targets, ...targets].map((target) => ({
+    dataset: { parentTarget: target },
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
+  }));
+  const focused = [];
+  const show = vm.runInNewContext(`${source[0]}; showParentSection`, {
+    document: { querySelectorAll: () => buttons },
+    $: (id) => sections[id],
+    focusContentSection: (section) => focused.push(section),
+  });
+  for (const target of targets) {
+    show(target);
+    for (const candidate of targets) {
+      assert.equal(sections[candidate].hidden, candidate !== target);
+      for (const button of buttons.filter((entry) => entry.dataset.parentTarget === candidate)) {
+        assert.equal(button.attributes["aria-current"], candidate === target ? "page" : undefined);
+      }
+    }
+    assert.equal(focused.at(-1), sections[target]);
+  }
+  assert.equal(focused.length, targets.length);
 });
 
 test("unauthenticated entry opens directly to the sign-in portal", async () => {
@@ -810,7 +924,7 @@ test("teacher calendar switches between school-year and weekly class schedule vi
   const script = normalizeSource(scriptSource);
   const styles = normalizeSource(stylesSource);
   assert.match(html, /id="topbarClassScheduleToggle"[^>]*aria-label="Open class schedule"/);
-  assert.match(script, /\$\("topbarClassScheduleToggle"\)\.hidden=accountType!=="teacher"/);
+  assert.match(script, /function setPortalPage\(user\)\{[\s\S]*?\$\("topbarClassScheduleToggle"\)\.hidden=user\.role!=="teacher"/);
   assert.match(script, /\$\("topbarClassScheduleToggle"\)\.onclick=function\(\)\{[\s\S]*?showDashboardPage\("tools"\);[\s\S]*?selectToolPanel\("calendarPanel",false\);[\s\S]*?setTeacherCalendarMode\("class-schedule"\)/);
   assert.match(styles, /\.topbar-class-schedule-toggle\{display:grid/);
   assert.match(html, /id="teacherCalendarMode"[^>]*aria-label="Calendar mode"/);

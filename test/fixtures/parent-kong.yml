@@ -1,0 +1,16 @@
+_format_version: "2.1"
+services:
+  - name: parent-test-auth
+    url: http://parentauth:9999
+    routes:
+      - name: parent-test-auth-route
+        paths:
+          - /auth/v1/
+        strip_path: true
+  - name: parent-test-rest
+    url: http://parentrest:3000
+    routes:
+      - name: parent-test-rest-route
+        paths:
+          - /rest/v1/
+        strip_path: true
