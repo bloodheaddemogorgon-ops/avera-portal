@@ -186,7 +186,6 @@
     }
     clearDashboard();
     element("lrn").value = "";
-    element("classCode").value = "";
     notice.textContent = "Your session has expired. Sign in again.";
   }
 
@@ -198,7 +197,6 @@
     notice.textContent = "";
     const credentials = {
       lrn: element("lrn").value.trim(),
-      classCode: element("classCode").value.trim(),
       password: element("password").value,
     };
     element("password").value = "";
@@ -240,7 +238,6 @@
     signIn.disabled = true;
     clearDashboard();
     element("lrn").value = "";
-    element("classCode").value = "";
     notice.textContent = "";
     try {
       await request("logout", "POST", null, previousToken);

@@ -8,7 +8,7 @@
   <title>Parent Portal | GraceDesk</title>
   <link rel="stylesheet" href="styles.css">
   <script src="config.js" defer></script>
-  <script src="portal.js" defer></script>
+  <script src="portal.js?v=2" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -21,7 +21,7 @@
         <p class="eyebrow">WELCOME, PARENTS AND GUARDIANS</p>
         <h1>A closer look at your child's learning.</h1>
         <p>View the details, term grades, reading progress, and attendance shared by your child's teacher.</p>
-        <p class="intro-note">Your teacher will provide your child's LRN, password, and class code.</p>
+        <p class="intro-note">Your teacher will provide your child's LRN and parent password.</p>
       </div>
       <div class="card login-card">
         <p class="eyebrow">PARENT ACCESS</p>
@@ -30,8 +30,6 @@
         <form id="signInForm">
           <label for="lrn">Student LRN</label>
           <input id="lrn" name="lrn" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" autocomplete="username" required>
-          <label for="classCode">Class code</label>
-          <input id="classCode" name="classCode" maxlength="100" autocomplete="off" required>
           <label for="password">Password</label>
           <input id="password" name="password" type="password" maxlength="256" autocomplete="current-password" required>
           <button id="signIn" class="button button-primary" type="submit">Sign in</button>
